@@ -558,16 +558,16 @@ func (r *Room) doAdvance(reason string) {
 
 // radioPlaylistFanout 是一次补歌最多拉几个歌单。
 //
-// 只拉一个歌单时，整批候选都来自同一张专辑（东方原曲就是这种结构），
-// 打乱之后仍然是"一堆原曲挨在一起"；拉 2~3 个歌单混在一个池子里再挑，
-// 才不会出现观感上的"专辑连播"。
-const radioPlaylistFanout = 3
+// 拉得越少，池子越容易被某一个歌单主导（抽到两张"纯原曲"歌单就整批原曲，
+// 抽到三张"纯同人"歌单就整批同人）。直接把配置里的歌单全拉进来、并发请求，
+// 池子才真正代表整个电台的曲库，纯随机的效果才稳定。
+const radioPlaylistFanout = 6
 
 // refillRadio 是服务器侧 DJ：电台房队列不足 3 首时从歌单补到 8 首。
 //
 // 关键点：
-//   - 网络请求（拉歌单）在房间锁之外做；
-//   - 拉多个歌单进同一个候选池，打乱后再挑，并尽量把同专辑的曲目隔开；
+//   - 网络请求（拉歌单）在房间锁之外做，多个歌单并发拉；
+//   - 所有歌单合并成一个候选池，纯随机取（不按专辑、不按原曲/同人干预）；
 //   - 去重、避开上一首；
 //   - 失败后退避 30 秒，避免每 500ms 打一次外部接口。
 func (r *Room) refillRadio() {
@@ -582,25 +582,32 @@ func (r *Room) refillRadio() {
 	}
 	ids := append([]string(nil), r.playlistIDs...)
 	last := r.lastTrackID
-	prevClass := ""
-	if len(r.queue) > 0 {
-		prevClass = radioClass(r.queue[len(r.queue)-1])
-	}
 	r.refilling = true
 	r.mu.Unlock()
 
 	var pool []model.Track
 	if len(ids) > 0 {
-		order := rand.Perm(len(ids))
+		if len(ids) > radioPlaylistFanout {
+			rand.Shuffle(len(ids), func(i, j int) { ids[i], ids[j] = ids[j], ids[i] })
+			ids = ids[:radioPlaylistFanout]
+		}
+		results := make([][]model.Track, len(ids))
+		var wg sync.WaitGroup
+		for i, pid := range ids {
+			wg.Add(1)
+			go func(idx int, playlistID string) {
+				defer wg.Done()
+				_, ts, err := r.hub.playlistTracks(context.Background(), r.hub.PrimaryProvider(), playlistID)
+				if err != nil || len(ts) == 0 {
+					r.hub.log.Warn("电台歌单拉取失败", "room", r.id, "playlist", playlistID, "err", err)
+					return
+				}
+				results[idx] = ts
+			}(i, pid)
+		}
+		wg.Wait()
 		seen := make(map[string]bool)
-		fetched := 0
-		for i := 0; i < len(order) && fetched < radioPlaylistFanout; i++ {
-			_, ts, err := r.hub.playlistTracks(context.Background(), r.hub.PrimaryProvider(), ids[order[i]])
-			if err != nil || len(ts) == 0 {
-				r.hub.log.Warn("电台歌单拉取失败", "room", r.id, "playlist", ids[order[i]], "err", err)
-				continue
-			}
-			fetched++
+		for _, ts := range results {
 			for _, t := range ts {
 				k := t.Source + ":" + t.ID
 				if seen[k] {
@@ -632,7 +639,7 @@ func (r *Room) refillRadio() {
 	for _, t := range r.queue {
 		existing[t.Source+":"+t.ID] = true
 	}
-	picked := pickRadioBatch(pool, existing, last, prevClass, target)
+	picked := pickRadioBatch(pool, existing, last, target)
 	if len(picked) == 0 {
 		r.mu.Unlock()
 		return
@@ -646,83 +653,32 @@ func (r *Room) refillRadio() {
 	r.start()
 }
 
-// radioClassOriginal / radioClassOther 是"原曲 vs 同人"两档分类。
-//
-// 电台歌单里既有 ZUN 的原曲 OST，也有各种同人 arrang（vocal / 电子改编）。
-// 只按专辑轮转的话，原曲专辑每张 10 首、同人歌手往往一人一首，桶大小差太多，
-// 会出现"整批都是原曲"——所以要先把两类分开，再让它们交替。
-const (
-	radioClassOriginal = "orig"
-	radioClassOther    = "other"
-)
-
-// radioOriginalArtists 是判定"原曲"的歌手名（ZUN 的社团）。
-// 用子串匹配，兼容「上海アリス幻樂団」「上海アリス幻乐団」等写法。
-var radioOriginalArtists = []string{"上海アリス幻樂団", "上海アリス幻乐団", "上海爱丽丝幻乐团"}
-
-// radioClass 判断一首歌属于原曲还是同人。
-func radioClass(t model.Track) string {
-	artist := strings.TrimSpace(t.Artist)
-	for _, orig := range radioOriginalArtists {
-		if strings.Contains(artist, orig) {
-			return radioClassOriginal
-		}
-	}
-	return radioClassOther
-}
-
 // pickRadioBatch 从候选池里挑一批补进队列的曲目。
 //
-// 不再按专辑分组（用户希望"别按专辑凑"）：池子整体打乱后，只按
-// 「原曲 / 同人」两类交替取——上一首是原曲就优先取同人，反之亦然。
-// 某一类取完了就继续取另一类，保证 target 能填满。
-func pickRadioBatch(pool []model.Track, existing map[string]bool, lastID, prevClass string, target int) []model.Track {
+// 纯随机：整体洗牌后按顺序取，只做三件事——跳过上一首、跳过队列里已有的、
+// 重置播放相关字段。不按专辑、不按歌手、也不在"原曲 / 同人"之间做任何干预。
+func pickRadioBatch(pool []model.Track, existing map[string]bool, lastID string, target int) []model.Track {
 	if target <= 0 || len(pool) == 0 {
 		return nil
 	}
 	shuffled := append([]model.Track(nil), pool...)
 	rand.Shuffle(len(shuffled), func(i, j int) { shuffled[i], shuffled[j] = shuffled[j], shuffled[i] })
 
-	// 只分两桶，桶内顺序就是刚才那次随机洗牌的结果。
-	buckets := map[string][]model.Track{}
+	picked := make([]model.Track, 0, target)
 	for _, t := range shuffled {
+		if len(picked) >= target {
+			break
+		}
 		key := t.Source + ":" + t.ID
 		if t.ID == lastID || existing[key] {
 			continue
 		}
-		cls := radioClass(t)
-		buckets[cls] = append(buckets[cls], t)
-	}
-
-	picked := make([]model.Track, 0, target)
-	lastClass := prevClass
-	for len(picked) < target {
-		want := radioClassOther
-		if lastClass == radioClassOther {
-			want = radioClassOriginal
-		}
-		if len(buckets[want]) == 0 {
-			// 想要的那类没了，就用剩下的那类
-			for cls := range buckets {
-				if len(buckets[cls]) > 0 {
-					want = cls
-					break
-				}
-			}
-		}
-		if len(buckets[want]) == 0 {
-			break
-		}
-		t := buckets[want][0]
-		buckets[want] = buckets[want][1:]
-
-		existing[t.Source+":"+t.ID] = true
+		existing[key] = true
 		t.URL = ""
 		t.Nick = ""
 		t.Likes = 0
 		t.QueueID = crand.Text()
 		picked = append(picked, t)
-		lastClass = want
 	}
 	return picked
 }
