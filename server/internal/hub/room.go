@@ -646,11 +646,40 @@ func (r *Room) refillRadio() {
 	r.start()
 }
 
+// radioClassOriginal / radioClassOther 是"原曲 vs 同人"两档分类。
+//
+// 电台歌单里既有 ZUN 的原曲 OST，也有各种同人 arrang（vocal / 电子改编）。
+// 只按专辑轮转的话，原曲专辑每张 10 首、同人歌手往往一人一首，桶大小差太多，
+// 会出现"整批都是原曲"——所以要先把两类分开，再让它们交替。
+const (
+	radioClassOriginal = "orig"
+	radioClassOther    = "other"
+)
+
+// radioOriginalArtists 是判定"原曲"的歌手名（ZUN 的社团）。
+// 用子串匹配，兼容「上海アリス幻樂団」「上海アリス幻乐団」等写法。
+var radioOriginalArtists = []string{"上海アリス幻樂団", "上海アリス幻乐団", "上海爱丽丝幻乐团"}
+
+// radioClass 判断一首歌属于原曲还是同人。
+func radioClass(t model.Track) string {
+	artist := strings.TrimSpace(t.Artist)
+	for _, orig := range radioOriginalArtists {
+		if strings.Contains(artist, orig) {
+			return radioClassOriginal
+		}
+	}
+	return radioClassOther
+}
+
 // pickRadioBatch 从候选池里挑一批补进队列的曲目。
 //
-// 做法是"按专辑分桶 + 每次从剩余最多的、且和上一首不同专辑的桶里取一首"：
-// 两个桶时会严格交替，多个桶时自然轮转，只有某个专辑占绝大多数时才会连着出，
-// 池子只剩一张专辑时仍能占满 target（否则电台会补不满歌）。
+// 选择规则（每一首重新算一次）：
+//  1. 优先避免和上一首同类（原曲 / 同人）——权重 2；
+//  2. 其次避免和上一首同专辑（同一张 OST 连播）——权重 1；
+//  3. 同分时优先取剩余最多的桶（把大专辑摊开），再随机。
+//
+// 这样原曲和同人会交替出现；只有一类时退化成按专辑轮转；
+// 只剩一张专辑时仍然能补满 target（否则电台会补不满歌）。
 func pickRadioBatch(pool []model.Track, existing map[string]bool, lastID, prevGroup string, target int) []model.Track {
 	if target <= 0 || len(pool) == 0 {
 		return nil
@@ -658,24 +687,27 @@ func pickRadioBatch(pool []model.Track, existing map[string]bool, lastID, prevGr
 	shuffled := append([]model.Track(nil), pool...)
 	rand.Shuffle(len(shuffled), func(i, j int) { shuffled[i], shuffled[j] = shuffled[j], shuffled[i] })
 
-	// 按分组键分桶，桶顺序也打乱，避免固定从某张专辑开始。
+	type bucket struct {
+		class  string
+		group  string
+		tracks []model.Track
+	}
 	bucketOf := make(map[string]int)
-	var buckets [][]model.Track
-	var groups []string
+	var buckets []*bucket
 	for _, t := range shuffled {
 		key := t.Source + ":" + t.ID
 		if t.ID == lastID || existing[key] {
 			continue
 		}
-		g := radioGroupKey(t)
-		idx, ok := bucketOf[g]
+		group := radioGroupKey(t)
+		cls := radioClass(t)
+		idx, ok := bucketOf[cls+"\x00"+group]
 		if !ok {
 			idx = len(buckets)
-			bucketOf[g] = idx
-			buckets = append(buckets, nil)
-			groups = append(groups, g)
+			bucketOf[cls+"\x00"+group] = idx
+			buckets = append(buckets, &bucket{class: cls, group: group})
 		}
-		buckets[idx] = append(buckets[idx], t)
+		buckets[idx].tracks = append(buckets[idx].tracks, t)
 	}
 
 	picked := make([]model.Track, 0, target)
@@ -688,38 +720,33 @@ func pickRadioBatch(pool []model.Track, existing map[string]bool, lastID, prevGr
 		picked = append(picked, t)
 	}
 
-	group := prevGroup
+	lastClass, lastGroup := "", prevGroup
 	for len(picked) < target {
-		best := -1
-		for i := range buckets {
-			if len(buckets[i]) == 0 {
+		best, bestPenalty, bestRemain := -1, 1<<30, -1
+		for i, b := range buckets {
+			remain := len(b.tracks)
+			if remain == 0 {
 				continue
 			}
-			if groups[i] != "" && groups[i] == group {
-				continue // 和上一首同专辑，先看别的桶
+			penalty := 0
+			if lastClass != "" && b.class == lastClass {
+				penalty += 2
 			}
-			if best < 0 || len(buckets[i]) > len(buckets[best]) {
-				best = i
+			if lastGroup != "" && b.group == lastGroup {
+				penalty++
 			}
-		}
-		if best < 0 {
-			// 只剩同一个专辑的了：允许连播，总比补不满强。
-			for i := range buckets {
-				if len(buckets[i]) > 0 {
-					best = i
-					break
-				}
+			if penalty < bestPenalty || (penalty == bestPenalty && remain > bestRemain) {
+				best, bestPenalty, bestRemain = i, penalty, remain
 			}
 		}
 		if best < 0 {
 			break
 		}
-		t := buckets[best][0]
-		buckets[best] = buckets[best][1:]
+		b := buckets[best]
+		t := b.tracks[0]
+		b.tracks = b.tracks[1:]
 		take(t)
-		if groups[best] != "" {
-			group = groups[best]
-		}
+		lastClass, lastGroup = b.class, b.group
 	}
 	return picked
 }
