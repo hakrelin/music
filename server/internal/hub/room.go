@@ -556,11 +556,19 @@ func (r *Room) doAdvance(reason string) {
 	r.pushNotice("曲目解析失败，稍后重试", "error")
 }
 
+// radioPlaylistFanout 是一次补歌最多拉几个歌单。
+//
+// 只拉一个歌单时，整批候选都来自同一张专辑（东方原曲就是这种结构），
+// 打乱之后仍然是"一堆原曲挨在一起"；拉 2~3 个歌单混在一个池子里再挑，
+// 才不会出现观感上的"专辑连播"。
+const radioPlaylistFanout = 3
+
 // refillRadio 是服务器侧 DJ：电台房队列不足 3 首时从歌单补到 8 首。
 //
 // 关键点：
 //   - 网络请求（拉歌单）在房间锁之外做；
-//   - 补进来的曲目打乱、去重、避开上一首；
+//   - 拉多个歌单进同一个候选池，打乱后再挑，并尽量把同专辑的曲目隔开；
+//   - 去重、避开上一首；
 //   - 失败后退避 30 秒，避免每 500ms 打一次外部接口。
 func (r *Room) refillRadio() {
 	r.mu.Lock()
@@ -574,20 +582,33 @@ func (r *Room) refillRadio() {
 	}
 	ids := append([]string(nil), r.playlistIDs...)
 	last := r.lastTrackID
+	prevGroup := ""
+	if len(r.queue) > 0 {
+		prevGroup = radioGroupKey(r.queue[len(r.queue)-1])
+	}
 	r.refilling = true
 	r.mu.Unlock()
 
-	var tracks []model.Track
+	var pool []model.Track
 	if len(ids) > 0 {
 		order := rand.Perm(len(ids))
-		for i := 0; i < len(order) && i < 3; i++ {
+		seen := make(map[string]bool)
+		fetched := 0
+		for i := 0; i < len(order) && fetched < radioPlaylistFanout; i++ {
 			_, ts, err := r.hub.playlistTracks(context.Background(), r.hub.PrimaryProvider(), ids[order[i]])
 			if err != nil || len(ts) == 0 {
 				r.hub.log.Warn("电台歌单拉取失败", "room", r.id, "playlist", ids[order[i]], "err", err)
 				continue
 			}
-			tracks = ts
-			break
+			fetched++
+			for _, t := range ts {
+				k := t.Source + ":" + t.ID
+				if seen[k] {
+					continue
+				}
+				seen[k] = true
+				pool = append(pool, t)
+			}
 		}
 	}
 
@@ -597,7 +618,7 @@ func (r *Room) refillRadio() {
 		r.mu.Unlock()
 		return
 	}
-	if len(tracks) == 0 {
+	if len(pool) == 0 {
 		r.refillAfter = r.hub.nowFn().Add(30 * time.Second)
 		r.mu.Unlock()
 		return
@@ -607,26 +628,11 @@ func (r *Room) refillRadio() {
 		r.mu.Unlock()
 		return
 	}
-	rand.Shuffle(len(tracks), func(i, j int) { tracks[i], tracks[j] = tracks[j], tracks[i] })
-	existing := make(map[string]bool, len(r.queue))
+	existing := make(map[string]bool, len(r.queue)+target)
 	for _, t := range r.queue {
 		existing[t.Source+":"+t.ID] = true
 	}
-	picked := make([]model.Track, 0, target)
-	for _, t := range tracks {
-		if len(picked) >= target {
-			break
-		}
-		if t.ID == last || existing[t.Source+":"+t.ID] {
-			continue
-		}
-		existing[t.Source+":"+t.ID] = true
-		t.URL = ""
-		t.Nick = ""
-		t.Likes = 0
-		t.QueueID = crand.Text()
-		picked = append(picked, t)
-	}
+	picked := pickRadioBatch(pool, existing, last, prevGroup, target)
 	if len(picked) == 0 {
 		r.mu.Unlock()
 		return
@@ -638,6 +644,93 @@ func (r *Room) refillRadio() {
 	r.mu.Unlock()
 
 	r.start()
+}
+
+// pickRadioBatch 从候选池里挑一批补进队列的曲目。
+//
+// 做法是"按专辑分桶 + 每次从剩余最多的、且和上一首不同专辑的桶里取一首"：
+// 两个桶时会严格交替，多个桶时自然轮转，只有某个专辑占绝大多数时才会连着出，
+// 池子只剩一张专辑时仍能占满 target（否则电台会补不满歌）。
+func pickRadioBatch(pool []model.Track, existing map[string]bool, lastID, prevGroup string, target int) []model.Track {
+	if target <= 0 || len(pool) == 0 {
+		return nil
+	}
+	shuffled := append([]model.Track(nil), pool...)
+	rand.Shuffle(len(shuffled), func(i, j int) { shuffled[i], shuffled[j] = shuffled[j], shuffled[i] })
+
+	// 按分组键分桶，桶顺序也打乱，避免固定从某张专辑开始。
+	bucketOf := make(map[string]int)
+	var buckets [][]model.Track
+	var groups []string
+	for _, t := range shuffled {
+		key := t.Source + ":" + t.ID
+		if t.ID == lastID || existing[key] {
+			continue
+		}
+		g := radioGroupKey(t)
+		idx, ok := bucketOf[g]
+		if !ok {
+			idx = len(buckets)
+			bucketOf[g] = idx
+			buckets = append(buckets, nil)
+			groups = append(groups, g)
+		}
+		buckets[idx] = append(buckets[idx], t)
+	}
+
+	picked := make([]model.Track, 0, target)
+	take := func(t model.Track) {
+		existing[t.Source+":"+t.ID] = true
+		t.URL = ""
+		t.Nick = ""
+		t.Likes = 0
+		t.QueueID = crand.Text()
+		picked = append(picked, t)
+	}
+
+	group := prevGroup
+	for len(picked) < target {
+		best := -1
+		for i := range buckets {
+			if len(buckets[i]) == 0 {
+				continue
+			}
+			if groups[i] != "" && groups[i] == group {
+				continue // 和上一首同专辑，先看别的桶
+			}
+			if best < 0 || len(buckets[i]) > len(buckets[best]) {
+				best = i
+			}
+		}
+		if best < 0 {
+			// 只剩同一个专辑的了：允许连播，总比补不满强。
+			for i := range buckets {
+				if len(buckets[i]) > 0 {
+					best = i
+					break
+				}
+			}
+		}
+		if best < 0 {
+			break
+		}
+		t := buckets[best][0]
+		buckets[best] = buckets[best][1:]
+		take(t)
+		if groups[best] != "" {
+			group = groups[best]
+		}
+	}
+	return picked
+}
+
+// radioGroupKey 是"同类曲目"的分组键：优先用专辑名，没有专辑时退回歌手。
+// 电台里连续播同一张专辑最影响观感（东方原曲整张都是同一张 OST）。
+func radioGroupKey(t model.Track) string {
+	if a := strings.TrimSpace(t.Album); a != "" {
+		return a
+	}
+	return strings.TrimSpace(t.Artist)
 }
 
 // ---------- 队列操作 ----------
