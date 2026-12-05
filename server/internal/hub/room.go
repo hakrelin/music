@@ -582,9 +582,9 @@ func (r *Room) refillRadio() {
 	}
 	ids := append([]string(nil), r.playlistIDs...)
 	last := r.lastTrackID
-	prevGroup := ""
+	prevClass := ""
 	if len(r.queue) > 0 {
-		prevGroup = radioGroupKey(r.queue[len(r.queue)-1])
+		prevClass = radioClass(r.queue[len(r.queue)-1])
 	}
 	r.refilling = true
 	r.mu.Unlock()
@@ -632,7 +632,7 @@ func (r *Room) refillRadio() {
 	for _, t := range r.queue {
 		existing[t.Source+":"+t.ID] = true
 	}
-	picked := pickRadioBatch(pool, existing, last, prevGroup, target)
+	picked := pickRadioBatch(pool, existing, last, prevClass, target)
 	if len(picked) == 0 {
 		r.mu.Unlock()
 		return
@@ -673,91 +673,58 @@ func radioClass(t model.Track) string {
 
 // pickRadioBatch 从候选池里挑一批补进队列的曲目。
 //
-// 选择规则（每一首重新算一次）：
-//  1. 优先避免和上一首同类（原曲 / 同人）——权重 2；
-//  2. 其次避免和上一首同专辑（同一张 OST 连播）——权重 1；
-//  3. 同分时优先取剩余最多的桶（把大专辑摊开），再随机。
-//
-// 这样原曲和同人会交替出现；只有一类时退化成按专辑轮转；
-// 只剩一张专辑时仍然能补满 target（否则电台会补不满歌）。
-func pickRadioBatch(pool []model.Track, existing map[string]bool, lastID, prevGroup string, target int) []model.Track {
+// 不再按专辑分组（用户希望"别按专辑凑"）：池子整体打乱后，只按
+// 「原曲 / 同人」两类交替取——上一首是原曲就优先取同人，反之亦然。
+// 某一类取完了就继续取另一类，保证 target 能填满。
+func pickRadioBatch(pool []model.Track, existing map[string]bool, lastID, prevClass string, target int) []model.Track {
 	if target <= 0 || len(pool) == 0 {
 		return nil
 	}
 	shuffled := append([]model.Track(nil), pool...)
 	rand.Shuffle(len(shuffled), func(i, j int) { shuffled[i], shuffled[j] = shuffled[j], shuffled[i] })
 
-	type bucket struct {
-		class  string
-		group  string
-		tracks []model.Track
-	}
-	bucketOf := make(map[string]int)
-	var buckets []*bucket
+	// 只分两桶，桶内顺序就是刚才那次随机洗牌的结果。
+	buckets := map[string][]model.Track{}
 	for _, t := range shuffled {
 		key := t.Source + ":" + t.ID
 		if t.ID == lastID || existing[key] {
 			continue
 		}
-		group := radioGroupKey(t)
 		cls := radioClass(t)
-		idx, ok := bucketOf[cls+"\x00"+group]
-		if !ok {
-			idx = len(buckets)
-			bucketOf[cls+"\x00"+group] = idx
-			buckets = append(buckets, &bucket{class: cls, group: group})
-		}
-		buckets[idx].tracks = append(buckets[idx].tracks, t)
+		buckets[cls] = append(buckets[cls], t)
 	}
 
 	picked := make([]model.Track, 0, target)
-	take := func(t model.Track) {
+	lastClass := prevClass
+	for len(picked) < target {
+		want := radioClassOther
+		if lastClass == radioClassOther {
+			want = radioClassOriginal
+		}
+		if len(buckets[want]) == 0 {
+			// 想要的那类没了，就用剩下的那类
+			for cls := range buckets {
+				if len(buckets[cls]) > 0 {
+					want = cls
+					break
+				}
+			}
+		}
+		if len(buckets[want]) == 0 {
+			break
+		}
+		t := buckets[want][0]
+		buckets[want] = buckets[want][1:]
+
 		existing[t.Source+":"+t.ID] = true
 		t.URL = ""
 		t.Nick = ""
 		t.Likes = 0
 		t.QueueID = crand.Text()
 		picked = append(picked, t)
-	}
-
-	lastClass, lastGroup := "", prevGroup
-	for len(picked) < target {
-		best, bestPenalty, bestRemain := -1, 1<<30, -1
-		for i, b := range buckets {
-			remain := len(b.tracks)
-			if remain == 0 {
-				continue
-			}
-			penalty := 0
-			if lastClass != "" && b.class == lastClass {
-				penalty += 2
-			}
-			if lastGroup != "" && b.group == lastGroup {
-				penalty++
-			}
-			if penalty < bestPenalty || (penalty == bestPenalty && remain > bestRemain) {
-				best, bestPenalty, bestRemain = i, penalty, remain
-			}
-		}
-		if best < 0 {
-			break
-		}
-		b := buckets[best]
-		t := b.tracks[0]
-		b.tracks = b.tracks[1:]
-		take(t)
-		lastClass, lastGroup = b.class, b.group
+		lastClass = want
 	}
 	return picked
-}
-
-// radioGroupKey 是"同类曲目"的分组键：优先用专辑名，没有专辑时退回歌手。
-// 电台里连续播同一张专辑最影响观感（东方原曲整张都是同一张 OST）。
-func radioGroupKey(t model.Track) string {
-	if a := strings.TrimSpace(t.Album); a != "" {
-		return a
-	}
-	return strings.TrimSpace(t.Artist)
 }
 
 // ---------- 队列操作 ----------
