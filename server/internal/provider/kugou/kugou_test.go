@@ -25,6 +25,7 @@ func newTestProvider(t *testing.T, handler http.HandlerFunc) *Provider {
 	p := New(Config{Enabled: true, TimeoutSeconds: 5})
 	p.mobileBase = srv.URL
 	p.playBase = srv.URL
+	p.trackerBase = srv.URL
 	p.lyricBase = srv.URL
 	p.lyricCdn = srv.URL
 	return p

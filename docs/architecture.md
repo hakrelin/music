@@ -303,3 +303,10 @@ location / {
 - 新增 `server/internal/provider/kugou`（`source = "kg"`）：走酷狗移动端公开接口，无需登录。搜索 `mobilecdn.kugou.com/api/v3/search/song`（`page` / `pagesize`，返回 `total` 与 `hash` / `320hash` / `album_id` / `duration`），取址 `m.kugou.com/app/i/getSongInfo.php?cmd=playInfo&hash=…`（通常 128k mp3，地址带时效），歌词 `krcs.kugou.com/search` → `lyrics.kugou.com/download`（base64 LRC，去 BOM）。封面用 `imge.kugou.com/stdmusic/480/{album_id}.jpg`。
 - 能力边界：只实现「搜索 + 取址 + 歌词 + TrackDetail」，`Playlist` / `UserPlaylists` 明确返回错误（电台只用主音源，不受影响）。
 - 配置：`kugou.enabled`（默认 `true`）或环境变量 `MUSIC_KUGOU_ENABLED`；`/api/config` 的 `sources` 增加 `{id:"kg", label:"酷狗音乐"}`，前端点歌面板自动多出「酷狗音乐」切换项，无需前端改动。
+
+### 酷狗码率与账号的关系（2026-12-06 实测）
+
+- 搜索接口会同时返回 `hash`（128k）与 `320hash`。provider 在内存里维护「128k hash → 320k hash」映射（上限 5000 条），`Resolve` 时优先用 320k hash 走 `trackercdn.kugou.com/i/v2/?key=md5(hash+"kgcloudv2")&br=hq`。
+- **免费曲目（`pay_type=0`）**：tracker 直接给 320k mp3，不需要任何账号。实测同一首 214s 的歌，320k 8,585,970 B（≈320kbps）vs 128k 3,434,414 B（≈128kbps）。
+- **付费/会员曲目（`pay_type≠0`，`privilege` 高）**：tracker 返回 `status=2` 且无 url，说明这类高码率需要酷狗会员；provider 自动回落 `getSongInfo` 的 128k 地址，播放不受影响。
+- 网页端 `wwwapi.kugou.com/yy/index.php?r=play/getdata` 目前返回 `err_code=30020`，需要额外签名参数（不只是登录），因此没有采用。

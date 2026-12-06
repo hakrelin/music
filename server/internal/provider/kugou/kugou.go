@@ -14,7 +14,9 @@ package kugou
 
 import (
 	"context"
+	"crypto/md5"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -22,6 +24,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/hakrelin/music/server/internal/model"
@@ -30,15 +33,21 @@ import (
 const (
 	sourceName = "kg"
 
-	defaultMobileBase = "http://mobilecdn.kugou.com"
-	defaultPlayBase   = "http://m.kugou.com"
-	defaultLyricBase  = "http://krcs.kugou.com"
-	defaultLyricCdn   = "http://lyrics.kugou.com"
-	defaultCoverBase  = "https://imge.kugou.com/stdmusic/480/"
+	defaultMobileBase  = "http://mobilecdn.kugou.com"
+	defaultPlayBase    = "http://m.kugou.com"
+	defaultTrackerBase = "http://trackercdn.kugou.com"
+	defaultLyricBase   = "http://krcs.kugou.com"
+	defaultLyricCdn    = "http://lyrics.kugou.com"
+	defaultCoverBase   = "https://imge.kugou.com/stdmusic/480/"
 
 	maxBodyBytes = 4 << 20
 	userAgent    = "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 " +
 		"(KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36"
+
+	// trackerKeySalt 是 tracker 接口的 key 盐（社区长期在用的固定值）。
+	trackerKeySalt = "kgcloudv2"
+	// hqCacheLimit 限制"128k hash → 320k hash"映射表的条目数，避免长期跑内存涨。
+	hqCacheLimit = 5000
 )
 
 // Config 是酷狗音源配置。目前只需要开关和超时，接口本身不需要登录态。
@@ -51,11 +60,18 @@ type Config struct {
 type Provider struct {
 	client *http.Client
 
-	mobileBase string
-	playBase   string
-	lyricBase  string
-	lyricCdn   string
-	coverBase  string
+	mobileBase  string
+	playBase    string
+	trackerBase string
+	lyricBase   string
+	lyricCdn    string
+	coverBase   string
+
+	// hqMu / hqHashes：搜索时记下「128k hash → 320k hash」。
+	// tracker 接口按 hash 自身品质返回文件，所以想拿 320k 必须用 320k 的 hash；
+	// Track.ID 用 128k hash（对缓存/日志更稳），这里做一层旁路映射。
+	hqMu     sync.RWMutex
+	hqHashes map[string]string
 }
 
 // New 构造酷狗音源。
@@ -65,12 +81,14 @@ func New(cfg Config) *Provider {
 		timeout = 15 * time.Second
 	}
 	return &Provider{
-		client:     &http.Client{Timeout: timeout},
-		mobileBase: defaultMobileBase,
-		playBase:   defaultPlayBase,
-		lyricBase:  defaultLyricBase,
-		lyricCdn:   defaultLyricCdn,
-		coverBase:  defaultCoverBase,
+		client:      &http.Client{Timeout: timeout},
+		mobileBase:  defaultMobileBase,
+		playBase:    defaultPlayBase,
+		trackerBase: defaultTrackerBase,
+		lyricBase:   defaultLyricBase,
+		lyricCdn:    defaultLyricCdn,
+		coverBase:   defaultCoverBase,
+		hqHashes:    make(map[string]string),
 	}
 }
 
@@ -137,6 +155,9 @@ func (p *Provider) Search(ctx context.Context, q string, page, size int) ([]mode
 		if id == "" {
 			continue
 		}
+		if hq := strings.TrimSpace(s.Hash320); hq != "" {
+			p.rememberHQ(id, hq)
+		}
 		out = append(out, model.Track{
 			ID:       id,
 			Source:   sourceName,
@@ -177,7 +198,13 @@ type playInfo struct {
 	FileSize   json.Number `json:"fileSize"`
 }
 
-// Resolve 取播放地址。hash 即 Track.ID。
+// Resolve 取播放地址。
+//
+// 顺序：
+//  1. 搜索时见过这首的 320k hash → 走 tracker 拿 320k mp3（免费曲目都能拿到，
+//     付费曲目 tracker 会返回 status=2 没地址，自然落到第 2 步）；
+//  2. 回落移动端 playInfo，通常给 128k mp3；
+//  3. 两步都没有地址就报错，由 hub 决定用缓存兜底还是跳过。
 func (p *Provider) Resolve(ctx context.Context, t *model.Track) error {
 	if t == nil {
 		return fmt.Errorf("曲目为空")
@@ -186,6 +213,16 @@ func (p *Provider) Resolve(ctx context.Context, t *model.Track) error {
 	if hash == "" {
 		return fmt.Errorf("酷狗曲目缺少 hash")
 	}
+
+	if hq, ok := p.lookupHQ(hash); ok {
+		// 320k 拿不到不是错误：付费曲目就是这种情况，继续走 128k。
+		if url, err := p.trackerResolve(ctx, hq); err == nil && url != "" {
+			t.URL = url
+			p.fillMetaFromPlayInfo(ctx, t, hash)
+			return nil
+		}
+	}
+
 	info, err := p.playInfo(ctx, hash)
 	if err != nil {
 		return err
@@ -193,7 +230,25 @@ func (p *Provider) Resolve(ctx context.Context, t *model.Track) error {
 	if strings.TrimSpace(info.URL) == "" {
 		return fmt.Errorf("酷狗没有返回播放地址（可能需要会员）")
 	}
-	t.URL = strings.Replace(info.URL, "http://", "https://", 1)
+	t.URL = strings.Replace(strings.TrimSpace(info.URL), "http://", "https://", 1)
+	applyPlayInfo(t, info, p.coverURL(string(info.AlbumID)))
+	return nil
+}
+
+// fillMetaFromPlayInfo 只在 tracker 成功时补元数据（时长/歌手/封面），失败忽略。
+func (p *Provider) fillMetaFromPlayInfo(ctx context.Context, t *model.Track, hash string) {
+	if t.Name != "" && t.Artist != "" && t.Duration > 0 && t.Cover != "" {
+		return
+	}
+	info, err := p.playInfo(ctx, hash)
+	if err != nil {
+		return
+	}
+	applyPlayInfo(t, info, p.coverURL(string(info.AlbumID)))
+}
+
+// applyPlayInfo 把 playInfo 里的元数据补进曲目（不覆盖已有的非空值）。
+func applyPlayInfo(t *model.Track, info playInfo, cover string) {
 	if t.Duration <= 0 {
 		t.Duration = seconds(info.TimeLength.String())
 	}
@@ -207,9 +262,8 @@ func (p *Provider) Resolve(ctx context.Context, t *model.Track) error {
 		t.Album = strings.TrimSpace(info.AlbumName)
 	}
 	if t.Cover == "" {
-		t.Cover = firstNonEmpty(strings.TrimSpace(info.AlbumImg), strings.TrimSpace(info.Img), p.coverURL(string(info.AlbumID)))
+		t.Cover = firstNonEmpty(strings.TrimSpace(info.AlbumImg), strings.TrimSpace(info.Img), cover)
 	}
-	return nil
 }
 
 // TrackDetail 补齐单曲元数据（点歌时兜底时长/封面）。
@@ -285,8 +339,91 @@ func (p *Provider) Lyric(ctx context.Context, id string) (string, error) {
 	return strings.TrimSpace(lrc), nil
 }
 
-func (p *Provider) playInfo(ctx context.Context, hash string) (playInfo, error) {
+// trackerResolve 用 tracker 接口按 hash 取指定品质的地址。
+//
+// 免费曲目 query br=hq 就能拿到 320k mp3；付费/会员曲目会返回 status=2 且没有 url，
+// 这时返回错误，调用方回落到 128k。
+func (p *Provider) trackerResolve(ctx context.Context, hash string) (string, error) {
+	hash = strings.TrimSpace(hash)
 	if hash == "" {
+		return "", fmt.Errorf("酷狗 tracker 缺少 hash")
+	}
+	sum := md5.Sum([]byte(hash + trackerKeySalt))
+	key := hex.EncodeToString(sum[:])
+	u := fmt.Sprintf("%s/i/v2/?key=%s&hash=%s&br=hq&appid=1005&pid=2&cmd=25&behavior=play",
+		p.trackerBase, key, url.QueryEscape(hash))
+	var resp struct {
+		Status   int           `json:"status"`
+		BitRate  int           `json:"bitRate"`
+		ExtName  string        `json:"extName"`
+		FileSize json.Number   `json:"fileSize"`
+		URL      flexStrSlice  `json:"url"`
+	}
+	if err := p.getJSON(ctx, u, &resp); err != nil {
+		return "", err
+	}
+	got := strings.TrimSpace(resp.URL.first())
+	if got == "" {
+		return "", fmt.Errorf("酷狗 tracker 没有返回地址（status=%d，可能需要会员）", resp.Status)
+	}
+	return strings.Replace(got, "http://", "https://", 1), nil
+}
+
+// flexStrSlice 兼容 tracker 的 url 字段是数组或字符串两种形态。
+type flexStrSlice []string
+
+func (f *flexStrSlice) UnmarshalJSON(b []byte) error {
+	trimmed := strings.TrimSpace(string(b))
+	if trimmed == "null" || trimmed == "" {
+		*f = nil
+		return nil
+	}
+	if strings.HasPrefix(trimmed, "[") {
+		var arr []string
+		if err := json.Unmarshal(b, &arr); err != nil {
+			return err
+		}
+		*f = arr
+		return nil
+	}
+	var one string
+	if err := json.Unmarshal(b, &one); err != nil {
+		return err
+	}
+	*f = []string{one}
+	return nil
+}
+
+func (f flexStrSlice) first() string {
+	for _, v := range f {
+		if strings.TrimSpace(v) != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// rememberHQ 记下 128k hash 对应的 320k hash（超过上限就整体清空，够用且不会无限涨）。
+func (p *Provider) rememberHQ(hash128, hash320 string) {
+	if hash128 == "" || hash320 == "" || hash128 == hash320 {
+		return
+	}
+	p.hqMu.Lock()
+	defer p.hqMu.Unlock()
+	if len(p.hqHashes) >= hqCacheLimit {
+		p.hqHashes = make(map[string]string, hqCacheLimit)
+	}
+	p.hqHashes[hash128] = hash320
+}
+
+func (p *Provider) lookupHQ(hash128 string) (string, bool) {
+	p.hqMu.RLock()
+	defer p.hqMu.RUnlock()
+	v, ok := p.hqHashes[hash128]
+	return v, ok && v != ""
+}
+
+func (p *Provider) playInfo(ctx context.Context, hash string) (playInfo, error) {	if hash == "" {
 		return playInfo{}, fmt.Errorf("酷狗曲目缺少 hash")
 	}
 	u := fmt.Sprintf("%s/app/i/getSongInfo.php?cmd=playInfo&hash=%s", p.playBase, url.QueryEscape(hash))
