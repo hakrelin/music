@@ -310,3 +310,20 @@ location / {
 - **免费曲目（`pay_type=0`）**：tracker 直接给 320k mp3，不需要任何账号。实测同一首 214s 的歌，320k 8,585,970 B（≈320kbps）vs 128k 3,434,414 B（≈128kbps）。
 - **付费/会员曲目（`pay_type≠0`，`privilege` 高）**：tracker 返回 `status=2` 且无 url，说明这类高码率需要酷狗会员；provider 自动回落 `getSongInfo` 的 128k 地址，播放不受影响。
 - 网页端 `wwwapi.kugou.com/yy/index.php?r=play/getdata` 目前返回 `err_code=30020`，需要额外签名参数（不只是登录），因此没有采用。
+
+### 酷狗 VIP 账号对码率的实际作用（2026-12-06 实测）
+
+用普通 VIP 账号扫码登录（userId 591535521）后，对比同一批曲目在「带 token」与「匿名」下
+tracker v2（`br=hq` + 320k hash）的结果：
+
+| 曲目 | 无 token | 带 VIP token |
+|---|---|---|
+| 千山万水 / 简单爱 / Love Story / Sparks Fly（等） | 320k | 320k（没变） |
+| 天涯过客 / Welcome To New York / Style | `status=2` 无地址 | `status=2` 无地址（没变） |
+
+结论：
+- tracker v2 这条链路**不校验账号等级**，320k 与是否 VIP 无关，只跟曲目版权/付费类型有关；
+- `status=2` 的那批是版权受限或付费数字专辑，普通 VIP 也拿不到（需要购买专辑/更高档会员）；
+- 因此 provider 的策略不变：免费曲目用 tracker 取 320k，拿不到就回落 `getSongInfo` 的 128k；
+- 扫码登录得到的 token/userid/mid 仍保留在 secrets 里（对 `plist` 等需要身份的新接口可能有帮助，
+  对 tracker 无影响），随时可在 `/admin` 清空。
