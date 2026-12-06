@@ -30,7 +30,18 @@ const (
 	specialPageSize = 300
 )
 
-var trailingDigits = regexp.MustCompile(`(\d{3,})`)
+var (
+	trailingDigits = regexp.MustCompile(`(\d{3,})`)
+	// collectionPattern 匹配精选集标识（collection_3_591535521_253_0）。
+	// 必须带上数字段，否则会把 query 参数名 global_collection_id 也匹配进来。
+	collectionPattern = regexp.MustCompile(`collection_\d+(?:_\d+)+`)
+	// specialIDPatterns 从歌单链接里抠 specialid 的几种写法。
+	specialIDPatterns = []*regexp.Regexp{
+		regexp.MustCompile(`/special/single/(\d{3,})`),
+		regexp.MustCompile(`/plist/list/(\d{3,})`),
+		regexp.MustCompile(`[?&]specialid=(\d{3,})`),
+	}
+)
 
 // specialSearchResp 是搜歌单的响应。
 type specialSearchResp struct {
@@ -44,6 +55,7 @@ type specialSearchResp struct {
 			Nickname    string `json:"nickname"`
 			ImgURL      string `json:"imgurl"`
 			SongCount   flexID `json:"songcount"`
+			GID         string `json:"gid"` // 精选集标识（collection_3_…）
 		} `json:"info"`
 	} `json:"data"`
 }
@@ -65,10 +77,11 @@ type specialSongResp struct {
 
 // SearchPlaylists 关键词搜歌单。
 //
-// 注意：酷狗搜索结果里混着「精选集」(collection)，它们的 specialid 是 0，
-// 真正标识在 gid（collection_3_xxx）里，而且匿名接口拿不到曲目
-// （/api/v3/plist/song 返回 Access Deny）。所以这里把它们过滤掉，
-// 多要一些条目保证返回数量。
+// 酷狗搜索结果里有两类：
+//   - 普通歌单：specialid > 0
+//   - 精选集/用户歌单：specialid = 0，真实标识在 gid（collection_3_…）
+//
+// 两类都能取曲目（精选集走 gateway pubsongs），所以都用 gid/specialid 作为 ID 返回。
 func (p *Provider) SearchPlaylists(ctx context.Context, q string, page, size int) ([]model.Playlist, int, error) {
 	q = strings.TrimSpace(q)
 	if q == "" {
@@ -80,24 +93,21 @@ func (p *Provider) SearchPlaylists(ctx context.Context, q string, page, size int
 	if size <= 0 || size > 50 {
 		size = 20
 	}
-	// 过滤精选集后仍要凑够 size 条，所以放大抓取量（酷狗单页上限 50）。
-	fetchSize := size * 3
-	if fetchSize > 50 {
-		fetchSize = 50
-	}
 	u := fmt.Sprintf("%s%s?keyword=%s&page=%d&pagesize=%d&version=%s",
-		p.mobileBase, specialSearchPath, url.QueryEscape(q), page, fetchSize, specialVersion)
+		p.mobileBase, specialSearchPath, url.QueryEscape(q), page, size, specialVersion)
 	var resp specialSearchResp
 	if err := p.getJSON(ctx, u, &resp); err != nil {
 		return nil, 0, err
 	}
 	out := make([]model.Playlist, 0, len(resp.Data.Info))
-	skipped := 0
 	for _, it := range resp.Data.Info {
 		id := strings.TrimSpace(string(it.SpecialID))
 		if id == "" || id == "0" {
-			skipped++
-			continue
+			// 精选集：用 gid 作为 ID
+			id = strings.TrimSpace(it.GID)
+			if id == "" {
+				continue
+			}
 		}
 		out = append(out, model.Playlist{
 			ID:      id,
@@ -106,15 +116,8 @@ func (p *Provider) SearchPlaylists(ctx context.Context, q string, page, size int
 			Creator: strings.TrimSpace(it.Nickname),
 			Count:   seconds(string(it.SongCount)),
 		})
-		if len(out) >= size {
-			break
-		}
 	}
-	total := resp.Data.Total - skipped
-	if total < len(out) {
-		total = len(out)
-	}
-	return out, total, nil
+	return out, resp.Data.Total, nil
 }
 
 // Playlist 取歌单详情。id 支持四种输入：
@@ -124,10 +127,17 @@ func (p *Provider) SearchPlaylists(ctx context.Context, q string, page, size int
 //	https://t1.kugou.com/xxxx                     分享短链（会跟 302 跳转解析）
 //	https://m.kugou.com/plist/list/collection_…  精选集 → 明确提示不支持
 func (p *Provider) Playlist(ctx context.Context, id string) (model.Playlist, []model.Track, error) {
-	specialID, err := p.resolvePlaylistID(ctx, strings.TrimSpace(id))
+	raw := strings.TrimSpace(id)
+	// 先解析输入（短链会跟 302），结果可能是 specialid 或 collection gid
+	resolved, err := p.resolvePlaylistID(ctx, raw)
 	if err != nil {
 		return model.Playlist{}, nil, err
 	}
+	// 精选集（collection_3_…）：走 gateway pubsongs，匿名也能取全
+	if isCollectionID(resolved) {
+		return p.playlistCollection(ctx, resolved)
+	}
+	specialID := resolved
 	var tracks []model.Track
 	page := 1
 	total := 0
@@ -186,20 +196,19 @@ func parseSpecialID(raw string) string {
 	return ""
 }
 
-// resolvePlaylistID 把各种输入统一成 specialid。
+// resolvePlaylistID 把各种输入统一成「specialid 或 collection gid」。
 //
 // 分享短链（t1.kugou.com/xxx）会 302 到 m.kugou.com/share/zlist.html?…，
 // 里面可能是普通歌单，也可能是精选集（global_collection_id=collection_3_…）；
-// 后者匿名接口取不到曲目，直接给出可操作的提示。
+// 两种都返回，由 Playlist 决定走哪条链路。
 func (p *Provider) resolvePlaylistID(ctx context.Context, raw string) (string, error) {
 	if raw == "" {
 		return "", fmt.Errorf("酷狗歌单 ID 为空")
 	}
-	if strings.Contains(raw, "collection_") {
-		return "", errCollectionPlaylist
+	if gid := collectionGID(raw); gid != "" {
+		return gid, nil
 	}
 	if !strings.HasPrefix(raw, "http://") && !strings.HasPrefix(raw, "https://") {
-		// 纯数字 / 直接贴的链接片段
 		id := parseSpecialID(raw)
 		if id == "" || id == "0" {
 			return "", fmt.Errorf("酷狗歌单 ID 不合法：%s", raw)
@@ -210,79 +219,64 @@ func (p *Provider) resolvePlaylistID(ctx context.Context, raw string) (string, e
 	// 跟着 302 走，最多 3 跳；只看 Location，不下载页面。
 	link := raw
 	for hop := 0; hop < 3; hop++ {
-		next, collection, id, err := p.followOnce(ctx, link)
+		next, err := p.nextHop(ctx, link)
 		if err != nil {
 			return "", fmt.Errorf("解析酷狗分享链接失败：%w", err)
-		}
-		if collection {
-			return "", errCollectionPlaylist
-		}
-		if id != "" {
-			return id, nil
 		}
 		if next == "" || next == link {
 			break
 		}
+		if gid := collectionGID(next); gid != "" {
+			return gid, nil
+		}
+		if id := specialIDFromURL(next); id != "" {
+			return id, nil
+		}
 		link = next
+	}
+	if gid := collectionGID(link); gid != "" {
+		return gid, nil
+	}
+	if id := specialIDFromURL(link); id != "" {
+		return id, nil
 	}
 	return "", fmt.Errorf("这个酷狗链接里没找到歌单 ID，请用「www.kugou.com/yy/special/single/<ID>.html」这种歌单链接")
 }
 
-// errCollectionPlaylist 是精选集的统一提示文案。
-var errCollectionPlaylist = fmt.Errorf("这是酷狗精选集/用户歌单（collection），匿名接口取不到曲目，请换一个普通歌单")
-
-// followOnce 发一次不跟随跳转的请求，返回下一跳地址、是否精选集、解析出的 specialid。
-func (p *Provider) followOnce(ctx context.Context, link string) (next string, collection bool, id string, err error) {
-	req, rerr := http.NewRequestWithContext(ctx, http.MethodGet, link, nil)
-	if rerr != nil {
-		return "", false, "", rerr
+// nextHop 发一次不跟随跳转的请求，返回 Location（没有就返回空）。
+func (p *Provider) nextHop(ctx context.Context, link string) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, link, nil)
+	if err != nil {
+		return "", err
 	}
 	req.Header.Set("User-Agent", deviceUA)
 	req.Header.Set("Referer", "https://m.kugou.com/")
 	client := *p.client
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	resp, derr := client.Do(req)
-	if derr != nil {
-		return "", false, "", derr
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", err
 	}
 	defer resp.Body.Close()
-
-	// 先看这一跳的 URL 本身能否解析出 ID
-	if cid, isCol := parseURLForID(link); isCol {
-		return "", true, "", nil
-	} else if cid != "" {
-		return "", false, cid, nil
-	}
-
-	loc := resp.Header.Get("Location")
-	if loc == "" {
-		return "", false, "", nil
-	}
-	if cid, isCol := parseURLForID(loc); isCol {
-		return "", true, "", nil
-	} else if cid != "" {
-		return "", false, cid, nil
-	}
-	return loc, false, "", nil
+	return strings.TrimSpace(resp.Header.Get("Location")), nil
 }
 
-// parseURLForID 从链接里解析 specialid（或识别出精选集）。
-func parseURLForID(link string) (id string, collection bool) {
-	if strings.Contains(link, "collection_") || strings.Contains(link, "global_collection_id=") {
-		return "", true
+// collectionGID 从链接或 ID 里抽出 collection_… 标识。
+func collectionGID(raw string) string {
+	if m := collectionPattern.FindString(raw); m != "" {
+		return m
 	}
-	// /special/single/8525700.html
-	if m := regexp.MustCompile(`/special/single/(\d{3,})`).FindStringSubmatch(link); m != nil {
-		return m[1], false
+	return ""
+}
+
+// specialIDFromURL 从歌单链接里解析 specialid。
+func specialIDFromURL(link string) string {
+	for _, re := range specialIDPatterns {
+		if m := re.FindStringSubmatch(link); m != nil {
+			return m[1]
+		}
 	}
-	// /plist/list/8525700
-	if m := regexp.MustCompile(`/plist/list/(\d{3,})`).FindStringSubmatch(link); m != nil {
-		return m[1], false
-	}
-	if m := regexp.MustCompile(`[?&]specialid=(\d{3,})`).FindStringSubmatch(link); m != nil {
-		return m[1], false
-	}
-	return "", false
+	return ""
 }
 
 // splitFileName 把酷狗的 "歌手 - 歌名" 拆成两段；没有分隔符就整体当歌名。

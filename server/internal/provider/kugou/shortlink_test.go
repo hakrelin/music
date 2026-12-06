@@ -41,29 +41,70 @@ func TestPlaylistResolvesShortLink(t *testing.T) {
 	}
 }
 
-// 短链落到精选集（global_collection_id）时给明确提示。
+// 短链落到精选集：跟 302 拿到 gid 后走 gateway 取曲目。
 func TestPlaylistShortLinkToCollection(t *testing.T) {
+	gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("global_collection_id") != "collection_3_591535521_253_0" {
+			t.Fatalf("gid = %q", r.URL.Query().Get("global_collection_id"))
+		}
+		fmt.Fprint(w, `{"status":1,"data":{"count":1,"list_info":{"name":"东方project"},
+          "songs":[{"name":"凋叶棕 - Insert Coin","hash":"66CB3CAB25AEBB4148C20364299482D8",
+                    "timelen":189074,"singerinfo":[{"name":"凋叶棕"}]}]}}`)
+	}))
+	defer gw.Close()
+
 	short := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "https://m.kugou.com/share/zlist.html?global_collection_id=collection_3_591535521_253_0", http.StatusFound)
+		http.Redirect(w, r, "https://m.kugou.com/share/zlist.html?global_collection_id=collection_3_591535521_253_0&listid=253", http.StatusFound)
 	}))
 	defer short.Close()
 
 	p := New(Config{})
-	_, _, err := p.Playlist(context.Background(), short.URL+"/1eVt1e9G8V2")
-	if err == nil || !strings.Contains(err.Error(), "精选集") {
-		t.Fatalf("应提示精选集不支持，实际: %v", err)
+	p.gatewayBase = gw.URL
+	pl, tracks, err := p.Playlist(context.Background(), short.URL+"/1eVt1e9G8V2")
+	if err != nil {
+		t.Fatalf("Playlist: %v", err)
+	}
+	if pl.Name != "东方project" || len(tracks) != 1 || tracks[0].Artist != "凋叶棕" {
+		t.Fatalf("结果不对: %+v %+v", pl, tracks)
 	}
 }
 
-// 直接贴精选集链接/ID 同样拦下。
-func TestPlaylistRejectsCollectionStrings(t *testing.T) {
+// 直接贴精选集 ID/链接：走 gateway pubsongs 取曲目（不再报错）。
+func TestPlaylistAcceptsCollectionStrings(t *testing.T) {
+	gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"status":1,"data":{"count":1,"list_info":{"name":"东方project"},
+          "songs":[{"name":"凋叶棕 - Insert Seed","hash":"66CB3CAB25AEBB4148C20364299482D8",
+                    "timelen":100000,"singerinfo":[{"name":"凋叶棕"}]}]}}`)
+	}))
+	defer gw.Close()
+
 	p := New(Config{})
+	p.gatewayBase = gw.URL
 	for _, in := range []string{
 		"collection_3_591535521_253_0",
 		"https://m.kugou.com/plist/list/collection_3_591535521_253_0?json=true",
 	} {
-		if _, _, err := p.Playlist(context.Background(), in); err == nil || !strings.Contains(err.Error(), "精选集") {
-			t.Fatalf("%q 应报精选集错误，实际: %v", in, err)
+		pl, tracks, err := p.Playlist(context.Background(), in)
+		if err != nil {
+			t.Fatalf("%q → 错误 %v", in, err)
+		}
+		if pl.Name != "东方project" || len(tracks) != 1 {
+			t.Fatalf("%q → 结果不对: %+v %+v", in, pl, tracks)
+		}
+	}
+}
+
+// collectionGID 不能把 query 参数名 global_collection_id 当成 ID。
+func TestCollectionGIDIgnoresParamName(t *testing.T) {
+	cases := map[string]string{
+		"collection_3_591535521_253_0": "collection_3_591535521_253_0",
+		"https://m.kugou.com/share/zlist.html?global_collection_id=collection_3_591535521_253_0&listid=253": "collection_3_591535521_253_0",
+		"global_collection_id=collection_id": "",
+		"8525700":                            "",
+	}
+	for in, want := range cases {
+		if got := collectionGID(in); got != want {
+			t.Fatalf("collectionGID(%q) = %q, want %q", in, got, want)
 		}
 	}
 }

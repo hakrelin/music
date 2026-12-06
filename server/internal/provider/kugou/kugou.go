@@ -39,6 +39,7 @@ const (
 	defaultLyricBase    = "http://krcs.kugou.com"
 	defaultLyricCdn     = "http://lyrics.kugou.com"
 	defaultCoverBase    = "https://imge.kugou.com/stdmusic/480/"
+	defaultGatewayBase  = "https://gateway.kugou.com"
 
 	maxBodyBytes = 4 << 20
 	userAgent    = "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 " +
@@ -67,6 +68,7 @@ type Provider struct {
 	lyricBase    string
 	lyricCdn     string
 	coverBase    string
+	gatewayBase  string
 	// loginEndPoint 只给测试用：默认指向 login-user.kugou.com。
 	loginEndPoint string
 
@@ -97,6 +99,7 @@ func New(cfg Config) *Provider {
 		lyricBase:    defaultLyricBase,
 		lyricCdn:     defaultLyricCdn,
 		coverBase:    defaultCoverBase,
+		gatewayBase:  defaultGatewayBase,
 		hqHashes:     make(map[string]string),
 	}
 }
