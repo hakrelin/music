@@ -102,7 +102,7 @@ func New(opts Options) *Server {
 	}
 	kg := opts.Kugou
 	if kg == nil {
-		kg = kugou.New(kugou.Config{Enabled: opts.Config.Kugou.Enabled})
+		kg = kugou.New(kugou.Config{Enabled: opts.Config.Kugou.Enabled, Quality: opts.Config.Kugou.Quality})
 		if opts.Config.Kugou.Token != "" {
 			kg.SetAuth(opts.Config.Kugou.Token, opts.Config.Kugou.UserID, opts.Config.Kugou.MID)
 		}

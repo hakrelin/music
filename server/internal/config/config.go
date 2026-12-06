@@ -54,6 +54,8 @@ type KugouConfig struct {
 	Token   string `json:"token,omitempty"`
 	UserID  string `json:"userId,omitempty"`
 	MID     string `json:"mid,omitempty"`
+	// Quality 登录态下优先请求的音质：128 / 320 / flac，留空按 320。
+	Quality string `json:"quality,omitempty"`
 }
 
 // Config 是完整服务端配置，JSON 字段名与 docs/architecture.md §6 一致。
@@ -333,6 +335,9 @@ func applyEnv(cfg *Config) []string {
 	}
 	setBool("MUSIC_BILIBILI_ENABLED", &cfg.Bilibili.Enabled)
 	setBool("MUSIC_KUGOU_ENABLED", &cfg.Kugou.Enabled)
+	if v := strings.TrimSpace(os.Getenv("MUSIC_KUGOU_QUALITY")); v != "" {
+		cfg.Kugou.Quality = v
+	}
 	setBool("MUSIC_BILIBILI_USE_LOGIN", &cfg.Bilibili.UseLogin)
 	if v, ok := os.LookupEnv("MUSIC_DATA_DIR"); ok {
 		cfg.DataDir = strings.TrimSpace(v)

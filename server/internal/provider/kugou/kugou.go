@@ -1,4 +1,4 @@
-﻿// Package kugou 是酷狗音乐音源（source = "kg"）。
+// Package kugou 是酷狗音乐音源（source = "kg"）。
 //
 // 用的是酷狗移动端那套公开接口，不需要登录：
 //
@@ -55,6 +55,9 @@ const (
 type Config struct {
 	Enabled        bool
 	TimeoutSeconds int
+	// Quality 是登录态下优先请求的音质档（128 / 320 / flac），留空按 320 处理。
+	// 只有已登录（会员或音乐包）时才会用到；失败会自动降档再试。
+	Quality string
 }
 
 // Provider 实现 provider.Provider 与 provider.DetailProvider。
@@ -79,6 +82,7 @@ type Provider struct {
 	// 同一个锁还保护扫码登录带来的 token / userid / mid（都很短，争用可忽略）。
 	hqMu     sync.RWMutex
 	hqHashes map[string]string
+	quality  string
 	token    string
 	userID   string
 	mid      string
@@ -101,6 +105,7 @@ func New(cfg Config) *Provider {
 		coverBase:    defaultCoverBase,
 		gatewayBase:  defaultGatewayBase,
 		hqHashes:     make(map[string]string),
+		quality:      normalizeQuality(cfg.Quality),
 	}
 }
 
@@ -290,6 +295,17 @@ func (p *Provider) Resolve(ctx context.Context, t *model.Track) error {
 	hash := strings.TrimSpace(t.ID)
 	if hash == "" {
 		return fmt.Errorf("酷狗曲目缺少 hash")
+	}
+
+	// 已登录（会员/音乐包）时优先走 /v5/url：付费与受限曲目只有这条路能拿到地址。
+	if p.Token() != "" {
+		for _, q := range p.qualityChain() {
+			if u, _, err := p.privilegedURL(ctx, hash, q); err == nil && u != "" {
+				t.URL = u
+				p.fillMetaFromPlayInfo(ctx, t, hash)
+				return nil
+			}
+		}
 	}
 
 	if hq, ok := p.lookupHQ(hash); ok {

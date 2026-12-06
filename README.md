@@ -93,7 +93,7 @@ VITE_MOCK=1 npm --prefix web run dev
 
 Cookie 获取：浏览器登录 <https://music.163.com> 或 <https://www.bilibili.com>（或直接在 `/admin` 扫码登录）。
 `provider: "auto"` 时有网易云 cookie 就用网易云（`wy`），没有就用 demo；B 站（`bili`）与酷狗（`kg`）作为附加音源在「搜索点歌」中切换。
-酷狗音源不需要任何 cookie（走移动端公开接口，默认启用，可用 `kugou.enabled` / `MUSIC_KUGOU_ENABLED` 关掉），只支持搜索、播放地址与歌词，不支持歌单。搜索时会记下每首的 320k hash：免费曲目直接用 tracker 接口取 320k mp3，付费/会员曲目 tracker 拒绝后回落 128k（这部分需要酷狗会员才能拿到高码率）。
+酷狗音源默认匿名可用（走移动端公开接口，可用 `kugou.enabled` / `MUSIC_KUGOU_ENABLED` 关掉）：搜索、歌单（普通歌单与精选集）、歌词与翻译都支持。码率上：免费曲目用 tracker 取 320k；扫码登录（会员或音乐包）后，付费与受限曲目改走 `/v5/url`，实测可拿到完整的 320k 甚至 FLAC（`kugou.quality` / `MUSIC_KUGOU_QUALITY` 可选 `128`/`320`/`flac`）。
 VIP 账号才能拿到 320k 地址；普通账号/无版权曲目会在播放时被跳过并提示。
 
 也可以全部用环境变量覆盖：`MUSIC_HTTP_ADDR`、`MUSIC_NETEASE_COOKIE`、`MUSIC_BILIBILI_COOKIE`、`MUSIC_BILIBILI_ENABLED`、`MUSIC_BILIBILI_USE_LOGIN`、`MUSIC_SECRETS_FILE`、`MUSIC_PROVIDER`、

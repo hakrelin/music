@@ -26,6 +26,7 @@ type kugouStatusOut struct {
 	LoggedIn   bool   `json:"loggedIn"`
 	UserID     string `json:"userId,omitempty"`
 	MID        string `json:"mid,omitempty"`
+	Quality    string `json:"quality,omitempty"`
 	Message    string `json:"message,omitempty"`
 }
 
@@ -35,6 +36,7 @@ func (s *Server) handleAdminKugouStatus(w http.ResponseWriter, _ *http.Request) 
 	s.cfgMu.RUnlock()
 	out := kugouStatusOut{Enabled: cfg.Kugou.Enabled, Configured: strings.TrimSpace(cfg.Kugou.Token) != ""}
 	if s.kugou != nil {
+		out.Quality = cfg.Kugou.Quality
 		out.UserID = s.kugou.UserID()
 		out.MID = s.kugou.MID()
 		out.LoggedIn = s.kugou.Token() != ""
@@ -43,7 +45,11 @@ func (s *Server) handleAdminKugouStatus(w http.ResponseWriter, _ *http.Request) 
 	case !out.Enabled:
 		out.Message = "酷狗音源已关闭"
 	case out.LoggedIn:
-		out.Message = "已登录（付费曲目可用 320k）"
+		q := strings.TrimSpace(cfg.Kugou.Quality)
+		if q == "" {
+			q = "320"
+		}
+		out.Message = "已登录：付费/会员曲目走 /v5/url，音质 " + q
 	default:
 		out.Message = "未登录：只能播放免费曲目（128k/320k），付费曲目回落 128k"
 	}

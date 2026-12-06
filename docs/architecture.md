@@ -327,3 +327,35 @@ tracker v2（`br=hq` + 320k hash）的结果：
 - 因此 provider 的策略不变：免费曲目用 tracker 取 320k，拿不到就回落 `getSongInfo` 的 128k；
 - 扫码登录得到的 token/userid/mid 仍保留在 secrets 里（对 `plist` 等需要身份的新接口可能有帮助，
   对 tracker 无影响），随时可在 `/admin` 清空。
+
+### 酷狗登录态取址：/v5/url（2026-12-06）
+
+匿名接口（`trackercdn/i/v2`、`getSongInfo`）只放行免费曲目；付费与 `privilege=10` 的受限曲目
+必须带登录态走 gateway 的 `/v5/url`：
+
+```
+GET https://gateway.kugou.com/v5/url
+    ?album_id=0&area_code=1&hash=<hash>&ssa_flag=is_fromtrack&version=11430
+    &page_id=151369488&quality=320&album_audio_id=0&behavior=play&pid=2&cmd=26
+    &pidversion=3001&IsFreePart=0&ppage_id=463467626,350369493,788954147
+    &cdnBackup=1&module=&clientver=11430&clienttime=<秒>
+    &dfid=-&mid=<设备>&uuid=-&appid=1005&token=<token>&userid=<uid>
+    &key=md5(hash + 57ae12eb6890223e355ccfcb74edf70d + 1005 + mid + userid)
+    &signature=md5(OIlwieks28dk2k092lksi2UIkp + 排序后的 k=v + SALT)
+请求头：x-router: trackercdn.kugou.com、mid、dfid、Cookie: token=…; userid=…
+```
+
+实测（音乐包账号，userId 591535521）：
+
+| 曲目 | 匿名 tracker/playInfo | 带登录态 /v5/url |
+|---|---|---|
+| 演员（privilege=10） | 两处都返回空 | 128k 4.0MB / **320k 10.45MB** / flac 28.5MB，均为整首 |
+| 后来、漠河舞厅 | 空 | 有地址 |
+| 免费曲目 | 320k | 同样可用 |
+
+要点：
+- `album_id` 传 0 也能取到；只要 hash 与登录态；
+- `key` 必须用**标准版** signKey 盐（`57ae12eb…`），用概念版盐会返回 `31833`；
+- 无 token 返回 `illegal key`（`error_code=35104`）；
+- provider 的 `Resolve` 现在顺序为：登录态 `/v5/url`（按 `kugou.quality`，默认 320，再降 320→128）→ tracker 320k → `getSongInfo` 128k。
+- 配置项：`kugou.quality`（`128`/`320`/`flac`）或环境变量 `MUSIC_KUGOU_QUALITY`。

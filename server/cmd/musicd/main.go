@@ -80,7 +80,7 @@ func run() error {
 	}
 
 	// 酷狗：移动端接口不需要登录，只按开关决定是否注册。
-	kugouProvider := kugou.New(kugou.Config{Enabled: cfg.Kugou.Enabled})
+	kugouProvider := kugou.New(kugou.Config{Enabled: cfg.Kugou.Enabled, Quality: cfg.Kugou.Quality})
 	if cfg.Kugou.Token != "" {
 		kugouProvider.SetAuth(cfg.Kugou.Token, cfg.Kugou.UserID, cfg.Kugou.MID)
 	}
