@@ -21,3 +21,13 @@ func TestFeeOf(t *testing.T) {
 		}
 	}
 }
+
+// mobilecdn 的 pay_type 只标到 VIP（会员/付费资源混在一起）。
+func TestFeeOfMobile(t *testing.T) {
+	cases := map[int]int{0: feeFree, 1: feeVip, 2: feeVip, 3: feeVip}
+	for in, want := range cases {
+		if got := feeOfMobile(in); got != want {
+			t.Fatalf("feeOfMobile(%d) = %d, want %d", in, got, want)
+		}
+	}
+}

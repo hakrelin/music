@@ -53,12 +53,7 @@ async function like(id: string, entry?: string) {
           </div>
           <div class="track-info">
             <b :title="t.name">{{ t.name }}</b
-            ><span
-              ><em v-if="t.source === 'bili'" class="source-pill">B站</em
-              ><em v-if="t.fee > 0" class="source-pill" :class="t.fee === 4 ? 'fee-paid' : t.fee === 8 ? 'fee-muted' : 'fee-vip'">{{
-                t.fee === 4 ? '付费' : t.fee === 8 ? '128k' : 'VIP'
-              }}</em
-              >{{ t.artist }}</span
+            ><span><em v-if="t.source === 'bili'" class="source-pill">B站</em>{{ t.artist }}</span
             ><small v-if="t.nick">{{ t.nick }} 点的歌</small>
           </div>
           <div class="track-end">
@@ -248,21 +243,7 @@ header {
   color: #2f6c9e;
   font-size: 9px;
   font-weight: 600;
-}
-/* 会员曲 / 付费专辑标记 */
-.source-pill.fee-vip {
-  background: var(--gold-soft);
-  color: #906720;
-}
-.source-pill.fee-paid {
-  background: var(--vermilion-soft);
-  color: var(--vermilion);
-}
-.source-pill.fee-muted {
-  background: #ececec;
-  color: #6b6b6b;
-}
-.track-end {
+}.track-end {
   grid-column: 2;
   flex: none;
   display: flex;

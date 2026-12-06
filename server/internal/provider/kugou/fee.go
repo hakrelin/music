@@ -36,3 +36,15 @@ func feeOf(payType, _ int, price int) int {
 		return feeFree
 	}
 }
+
+// feeOfMobile 是 mobilecdn 搜索的映射。
+//
+// mobilecdn 的 pay_type 语义和网页版 PayType 不一样：它对「付费资源」一律给 3
+// （会员曲、数字专辑混在一起，没有价格字段可区分）。所以这里只标到「VIP」，
+// 精确的「付费专辑」判定交给 song_search_v2（那边有 Price 可参考）。
+func feeOfMobile(payType int) int {
+	if payType > 0 {
+		return feeVip
+	}
+	return feeFree
+}

@@ -193,7 +193,7 @@ func (p *Provider) Search(ctx context.Context, q string, page, size int) ([]mode
 			Album:    strings.TrimSpace(s.AlbumName),
 			Duration: seconds(s.Duration.String()),
 			Cover:    p.coverURL(string(s.AlbumID)),
-			Fee:      feeOf(s.PayType, s.Privilege, int(seconds(s.Price.String()))),
+			Fee:      feeOfMobile(s.PayType),
 		})
 	}
 	return out, resp.Data.Total, nil
