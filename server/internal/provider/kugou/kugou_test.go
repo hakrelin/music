@@ -24,6 +24,9 @@ func newTestProvider(t *testing.T, handler http.HandlerFunc) *Provider {
 	t.Cleanup(srv.Close)
 	p := New(Config{Enabled: true, TimeoutSeconds: 5})
 	p.mobileBase = srv.URL
+	// 关掉 song_search_v2（指向一个连不上的地址），让用例只走 mobilecdn 分支；
+	// 否则测试会去请求真实的酷狗接口。
+	p.searchV2Base = "http://127.0.0.1:1"
 	p.playBase = srv.URL
 	p.trackerBase = srv.URL
 	p.lyricBase = srv.URL

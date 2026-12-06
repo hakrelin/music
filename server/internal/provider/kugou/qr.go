@@ -25,14 +25,14 @@ import (
 // 两个请求都要 web 签名：md5(SALT + 按 key 排序的 k=v 拼接 + SALT)，
 // 而且签名必须覆盖「公共参数 + 业务参数」的全集，少一个就返回 20010/20006。
 const (
-	loginBaseURL   = "https://login-user.kugou.com"
-	webSignSalt    = "NVPh5oo715z5DIWAeQlhMDsWXXQV4hwt"
-	qrCreateAppID  = 1001 // App 型 appid（网页型 1014 签发的 token 在网关业务面受限）
-	qrPollAppID    = 1005 // 轮询用标准版 appid，与社区实现一致
-	qrSrcAppID     = 2919
-	clientVer      = 20489
-	qrcodeTxtTpl   = "https://h5.kugou.com/apps/loginQRCode/html/index.html?appid=1005&"
-	deviceUA       = "Android15-1070-11083-46-0-DiscoveryDRADProtocol-wifi"
+	loginBaseURL  = "https://login-user.kugou.com"
+	webSignSalt   = "NVPh5oo715z5DIWAeQlhMDsWXXQV4hwt"
+	qrCreateAppID = 1001 // App 型 appid（网页型 1014 签发的 token 在网关业务面受限）
+	qrPollAppID   = 1005 // 轮询用标准版 appid，与社区实现一致
+	qrSrcAppID    = 2919
+	clientVer     = 20489
+	qrcodeTxtTpl  = "https://h5.kugou.com/apps/loginQRCode/html/index.html?appid=1005&"
+	deviceUA      = "Android15-1070-11083-46-0-DiscoveryDRADProtocol-wifi"
 )
 
 // QRCode 是一次扫码会话的二维码信息。
@@ -97,8 +97,8 @@ func (p *Provider) QRCreate(ctx context.Context) (QRCode, error) {
 	params["srcappid"] = strconv.Itoa(qrSrcAppID)
 
 	var resp struct {
-		Status    int    `json:"status"`
-		ErrorCode int    `json:"error_code"`
+		Status    int `json:"status"`
+		ErrorCode int `json:"error_code"`
 		Data      struct {
 			QRCode    string `json:"qrcode"`
 			QRCodeImg string `json:"qrcode_img"`
@@ -135,8 +135,8 @@ func (p *Provider) QRPoll(ctx context.Context, key string) (QRStatus, error) {
 	params["dev"] = ""
 
 	var resp struct {
-		Status    int    `json:"status"`
-		ErrorCode int    `json:"error_code"`
+		Status    int `json:"status"`
+		ErrorCode int `json:"error_code"`
 		Data      struct {
 			Status   int    `json:"status"`
 			Token    string `json:"token"`

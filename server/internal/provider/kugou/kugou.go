@@ -33,12 +33,13 @@ import (
 const (
 	sourceName = "kg"
 
-	defaultMobileBase  = "http://mobilecdn.kugou.com"
-	defaultPlayBase    = "http://m.kugou.com"
-	defaultTrackerBase = "http://trackercdn.kugou.com"
-	defaultLyricBase   = "http://krcs.kugou.com"
-	defaultLyricCdn    = "http://lyrics.kugou.com"
-	defaultCoverBase   = "https://imge.kugou.com/stdmusic/480/"
+	defaultMobileBase   = "http://mobilecdn.kugou.com"
+	defaultSearchV2Base = "https://songsearch.kugou.com"
+	defaultPlayBase     = "http://m.kugou.com"
+	defaultTrackerBase  = "http://trackercdn.kugou.com"
+	defaultLyricBase    = "http://krcs.kugou.com"
+	defaultLyricCdn     = "http://lyrics.kugou.com"
+	defaultCoverBase    = "https://imge.kugou.com/stdmusic/480/"
 
 	maxBodyBytes = 4 << 20
 	userAgent    = "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 " +
@@ -60,12 +61,13 @@ type Config struct {
 type Provider struct {
 	client *http.Client
 
-	mobileBase  string
-	playBase    string
-	trackerBase string
-	lyricBase   string
-	lyricCdn    string
-	coverBase   string
+	mobileBase   string
+	searchV2Base string
+	playBase     string
+	trackerBase  string
+	lyricBase    string
+	lyricCdn     string
+	coverBase    string
 	// loginEndPoint 只给测试用：默认指向 login-user.kugou.com。
 	loginEndPoint string
 
@@ -88,14 +90,15 @@ func New(cfg Config) *Provider {
 		timeout = 15 * time.Second
 	}
 	return &Provider{
-		client:      &http.Client{Timeout: timeout},
-		mobileBase:  defaultMobileBase,
-		playBase:    defaultPlayBase,
-		trackerBase: defaultTrackerBase,
-		lyricBase:   defaultLyricBase,
-		lyricCdn:    defaultLyricCdn,
-		coverBase:   defaultCoverBase,
-		hqHashes:    make(map[string]string),
+		client:       &http.Client{Timeout: timeout},
+		mobileBase:   defaultMobileBase,
+		searchV2Base: defaultSearchV2Base,
+		playBase:     defaultPlayBase,
+		trackerBase:  defaultTrackerBase,
+		lyricBase:    defaultLyricBase,
+		lyricCdn:     defaultLyricCdn,
+		coverBase:    defaultCoverBase,
+		hqHashes:     make(map[string]string),
 	}
 }
 
@@ -147,6 +150,15 @@ func (p *Provider) Search(ctx context.Context, q string, page, size int) ([]mode
 	if size <= 0 || size > 50 {
 		size = 20
 	}
+	// song_search_v2（网页版搜索）比 mobilecdn 多两样东西：
+	//  1. Image：带日期路径的封面模板（mobilecdn 只给 album_id，
+	//     而 imge.kugou.com/stdmusic/480/{album_id}.jpg 现在对多数专辑返回通用唱片占位图）；
+	//  2. HQFileHash：320k hash，免去自己拼。
+	// 所以优先用它，失败再退回 mobilecdn。
+	if tracks, total, err := p.searchV2(ctx, q, page, size); err == nil && len(tracks) > 0 {
+		return tracks, total, nil
+	}
+
 	u := fmt.Sprintf("%s/api/v3/search/song?format=json&keyword=%s&page=%d&pagesize=%d",
 		p.mobileBase, url.QueryEscape(q), page, size)
 	var resp searchResp
@@ -158,11 +170,11 @@ func (p *Provider) Search(ctx context.Context, q string, page, size int) ([]mode
 	}
 	out := make([]model.Track, 0, len(resp.Data.Info))
 	for _, s := range resp.Data.Info {
-		id := strings.TrimSpace(s.Hash)
+		id := strings.ToLower(strings.TrimSpace(s.Hash))
 		if id == "" {
 			continue
 		}
-		if hq := strings.TrimSpace(s.Hash320); hq != "" {
+		if hq := strings.ToLower(strings.TrimSpace(s.Hash320)); hq != "" {
 			p.rememberHQ(id, hq)
 		}
 		out = append(out, model.Track{
@@ -176,6 +188,68 @@ func (p *Provider) Search(ctx context.Context, q string, page, size int) ([]mode
 		})
 	}
 	return out, resp.Data.Total, nil
+}
+
+// searchV2 走网页版 song_search_v2，能拿到真实封面模板（Image 里的 {size} 占位）。
+func (p *Provider) searchV2(ctx context.Context, q string, page, size int) ([]model.Track, int, error) {
+	u := fmt.Sprintf("%s/song_search_v2?keyword=%s&page=%d&pagesize=%d",
+		p.searchV2Base, url.QueryEscape(q), page, size)
+	var resp struct {
+		Status int `json:"status"`
+		Data   struct {
+			Total int `json:"total"`
+			Lists []struct {
+				SongName   string      `json:"SongName"`
+				SingerName string      `json:"SingerName"`
+				AlbumName  string      `json:"AlbumName"`
+				AlbumID    flexID      `json:"AlbumID"`
+				FileHash   string      `json:"FileHash"`
+				HQFileHash string      `json:"HQFileHash"`
+				SQFileHash string      `json:"SQFileHash"`
+				Duration   json.Number `json:"Duration"`
+				Image      string      `json:"Image"`
+			} `json:"lists"`
+		} `json:"data"`
+	}
+	if err := p.getJSON(ctx, u, &resp); err != nil {
+		return nil, 0, err
+	}
+	out := make([]model.Track, 0, len(resp.Data.Lists))
+	for _, it := range resp.Data.Lists {
+		id := strings.ToLower(strings.TrimSpace(it.FileHash))
+		if id == "" {
+			continue
+		}
+		if hq := strings.ToLower(strings.TrimSpace(it.HQFileHash)); hq != "" {
+			p.rememberHQ(id, hq)
+		}
+		out = append(out, model.Track{
+			ID:       id,
+			Source:   sourceName,
+			Name:     strings.TrimSpace(it.SongName),
+			Artist:   strings.TrimSpace(it.SingerName),
+			Album:    strings.TrimSpace(it.AlbumName),
+			Duration: seconds(it.Duration.String()),
+			Cover:    firstNonEmpty(p.coverFromTemplate(it.Image), p.coverURL(string(it.AlbumID))),
+		})
+	}
+	return out, resp.Data.Total, nil
+}
+
+// coverFromTemplate 把酷狗封面模板（含 {size} 占位）换成 480 并强制 https。
+func (p *Provider) coverFromTemplate(tpl string) string {
+	tpl = strings.TrimSpace(tpl)
+	if tpl == "" {
+		return ""
+	}
+	tpl = strings.ReplaceAll(tpl, "{size}", "480")
+	if strings.HasPrefix(tpl, "http://") {
+		tpl = "https://" + strings.TrimPrefix(tpl, "http://")
+	}
+	if !strings.HasPrefix(tpl, "http") {
+		return ""
+	}
+	return tpl
 }
 
 // Playlist 不支持：酷狗的歌单接口需要额外参数与登录态，这里明确报错，
@@ -366,11 +440,11 @@ func (p *Provider) trackerResolve(ctx context.Context, hash string) (string, err
 		}
 	}
 	var resp struct {
-		Status   int           `json:"status"`
-		BitRate  int           `json:"bitRate"`
-		ExtName  string        `json:"extName"`
-		FileSize json.Number   `json:"fileSize"`
-		URL      flexStrSlice  `json:"url"`
+		Status   int          `json:"status"`
+		BitRate  int          `json:"bitRate"`
+		ExtName  string       `json:"extName"`
+		FileSize json.Number  `json:"fileSize"`
+		URL      flexStrSlice `json:"url"`
 	}
 	if err := p.getJSON(ctx, u, &resp); err != nil {
 		return "", err
@@ -436,7 +510,8 @@ func (p *Provider) lookupHQ(hash128 string) (string, bool) {
 	return v, ok && v != ""
 }
 
-func (p *Provider) playInfo(ctx context.Context, hash string) (playInfo, error) {	if hash == "" {
+func (p *Provider) playInfo(ctx context.Context, hash string) (playInfo, error) {
+	if hash == "" {
 		return playInfo{}, fmt.Errorf("酷狗曲目缺少 hash")
 	}
 	u := fmt.Sprintf("%s/app/i/getSongInfo.php?cmd=playInfo&hash=%s", p.playBase, url.QueryEscape(hash))
