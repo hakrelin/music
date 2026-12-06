@@ -131,6 +131,7 @@ type songItem struct {
 	Hash320    string      `json:"320hash"`
 	Privilege  int         `json:"privilege"`
 	PayType    int         `json:"pay_type"`
+	Price      json.Number `json:"price"`
 }
 
 // flexID 兼容 album_id 既可能是数字也可能是字符串。
@@ -192,6 +193,7 @@ func (p *Provider) Search(ctx context.Context, q string, page, size int) ([]mode
 			Album:    strings.TrimSpace(s.AlbumName),
 			Duration: seconds(s.Duration.String()),
 			Cover:    p.coverURL(string(s.AlbumID)),
+			Fee:      feeOf(s.PayType, s.Privilege, int(seconds(s.Price.String()))),
 		})
 	}
 	return out, resp.Data.Total, nil
@@ -215,6 +217,9 @@ func (p *Provider) searchV2(ctx context.Context, q string, page, size int) ([]mo
 				SQFileHash string      `json:"SQFileHash"`
 				Duration   json.Number `json:"Duration"`
 				Image      string      `json:"Image"`
+				PayType    int         `json:"PayType"`
+				Privilege  int         `json:"Privilege"`
+				Price      json.Number `json:"Price"`
 			} `json:"lists"`
 		} `json:"data"`
 	}
@@ -238,6 +243,7 @@ func (p *Provider) searchV2(ctx context.Context, q string, page, size int) ([]mo
 			Album:    strings.TrimSpace(it.AlbumName),
 			Duration: seconds(it.Duration.String()),
 			Cover:    firstNonEmpty(p.coverFromTemplate(it.Image), p.coverURL(string(it.AlbumID))),
+			Fee:      feeOf(it.PayType, it.Privilege, int(seconds(it.Price.String()))),
 		})
 	}
 	return out, resp.Data.Total, nil

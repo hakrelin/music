@@ -41,6 +41,9 @@ type collectionSong struct {
 	TimeLen    json.Number     `json:"timelen"` // 毫秒
 	Cover      string          `json:"cover"`   // 含 {size} 模板
 	AlbumID    flexID          `json:"album_id"`
+	Privilege  int             `json:"privilege"`
+	FeeType    int             `json:"feetype"`
+	PayType    int             `json:"pay_type"`
 	AlbumInfo  json.RawMessage `json:"albuminfo"`
 	SingerInfo []struct {
 		Name string `json:"name"`
@@ -100,6 +103,7 @@ func (p *Provider) playlistCollection(ctx context.Context, gid string) (model.Pl
 				Album:    collectionAlbum(s),
 				Duration: msToSeconds(s.TimeLen.String()),
 				Cover:    p.coverFromTemplate(s.Cover),
+				Fee:      feeOf(s.PayType, s.Privilege, 0),
 			}
 			if cover == "" && track.Cover != "" {
 				cover = track.Cover

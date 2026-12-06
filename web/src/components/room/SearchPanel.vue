@@ -178,6 +178,13 @@ function trackGoto() {
 const loadingTracks = ref(false);
 const picked = ref<Set<string>>(new Set());
 
+/** 付费标记文案：1 会员曲，4 付费专辑，8 低音质可播。 */
+function feeLabel(fee: number): string {
+  if (fee === 4) return '付费';
+  if (fee === 8) return '低音质';
+  return 'VIP';
+}
+
 async function searchPlaylists(reset = true) {
   if (plLoading.value) return;
   const q = plKeyword.value.trim();
@@ -344,7 +351,9 @@ function loadRadio(id: string) {
             >
           </div>
           <span v-if="t.source === 'bili'" class="tag bili-tag tiny">B站音频</span>
-          <span v-if="t.fee > 0" class="tag gold tiny">VIP</span>
+          <span v-if="t.fee > 0" class="tag tiny" :class="t.fee === 4 ? 'pay' : 'gold'">{{
+            feeLabel(t.fee)
+          }}</span>
           <button class="add" type="button" :disabled="pending.has(t.id)" @click="pick(t)">
             点歌
           </button>
@@ -485,6 +494,9 @@ function loadRadio(id: string) {
               <span class="t-name">{{ t.name }}</span>
               <span class="t-sub">{{ t.artist }}</span>
             </div>
+            <span v-if="t.fee > 0" class="tag tiny" :class="t.fee === 4 ? 'pay' : 'gold'">{{
+              feeLabel(t.fee)
+            }}</span>
             <button
               class="add"
               type="button"

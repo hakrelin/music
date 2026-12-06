@@ -5,6 +5,10 @@
 }
 html {
   scroll-behavior: smooth;
+  /* iOS / Android WebView 默认会按屏幕宽度自动放大字号，窄机型上会把
+     nowrap 的歌名、按钮挤到容器外；显式关掉这个行为。 */
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
 }
 body {
   margin: 0;
@@ -12,6 +16,14 @@ body {
   color: var(--ink);
   font: 14px/1.65 var(--sans);
   -webkit-font-smoothing: antialiased;
+  /* 兜底：任何单个元素意外超宽都不让整页可以左右拖动。
+     正常内容本身不溢出（320~1024px 实测 0px），这行只防极端情况。 */
+  overflow-x: hidden;
+}
+/* 横屏刘海 / 圆角屏：内容不要贴到安全区外面（立屏时为 0，不影响布局） */
+#app {
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
 }
 h1,
 h2,
@@ -189,6 +201,11 @@ input[type='range'] {
 .tag.gold {
   background: var(--gold-soft);
   color: #906720;
+}
+/* 付费专辑标记（需要单独购买，登录也听不了） */
+.tag.pay {
+  background: var(--vermilion-soft);
+  color: var(--vermilion);
 }
 .tag.vermilion {
   background: var(--vermilion-soft);
