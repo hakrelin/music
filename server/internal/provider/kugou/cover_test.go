@@ -37,7 +37,8 @@ func TestApplyPlayInfoReplacesOldCover(t *testing.T) {
 		Cover: "https://imge.kugou.com/stdmusic/480/603513.jpg",
 	}
 	info := playInfo{AlbumImg: "http://imge.kugou.com/stdmusic/480/20260430/20260430142040146506.jpg"}
-	applyPlayInfo(&tr, info, "")
+	prov := New(Config{})
+	prov.applyPlayInfo(&tr, info, "")
 	want := "https://imge.kugou.com/stdmusic/480/20260430/20260430142040146506.jpg"
 	if tr.Cover != want {
 		t.Fatalf("封面没被替换: %q", tr.Cover)
@@ -48,7 +49,8 @@ func TestApplyPlayInfoReplacesOldCover(t *testing.T) {
 func TestApplyPlayInfoKeepsCoverWhenNoFresh(t *testing.T) {
 	old := "https://imge.kugou.com/stdmusic/480/603513.jpg"
 	tr := model.Track{ID: "abc", Cover: old}
-	applyPlayInfo(&tr, playInfo{}, "")
+	prov := New(Config{})
+	prov.applyPlayInfo(&tr, playInfo{}, "")
 	if tr.Cover != old {
 		t.Fatalf("不该清掉原有封面: %q", tr.Cover)
 	}
@@ -57,7 +59,8 @@ func TestApplyPlayInfoKeepsCoverWhenNoFresh(t *testing.T) {
 // 空封面在 playInfo 有图时补上，并统一 https。
 func TestApplyPlayInfoFillsEmptyCover(t *testing.T) {
 	tr := model.Track{ID: "abc"}
-	applyPlayInfo(&tr, playInfo{Img: "http://imge.kugou.com/stdmusic/480/x.jpg"}, "")
+	prov := New(Config{})
+	prov.applyPlayInfo(&tr, playInfo{Img: "http://imge.kugou.com/stdmusic/480/x.jpg"}, "")
 	if tr.Cover != "https://imge.kugou.com/stdmusic/480/x.jpg" {
 		t.Fatalf("空封面没补上: %q", tr.Cover)
 	}

@@ -38,7 +38,6 @@ const (
 	defaultTrackerBase  = "http://trackercdn.kugou.com"
 	defaultLyricBase    = "http://krcs.kugou.com"
 	defaultLyricCdn     = "http://lyrics.kugou.com"
-	defaultCoverBase    = "https://imge.kugou.com/stdmusic/480/"
 	defaultGatewayBase  = "https://gateway.kugou.com"
 
 	maxBodyBytes = 4 << 20
@@ -70,7 +69,6 @@ type Provider struct {
 	trackerBase  string
 	lyricBase    string
 	lyricCdn     string
-	coverBase    string
 	gatewayBase  string
 	// loginEndPoint 只给测试用：默认指向 login-user.kugou.com。
 	loginEndPoint string
@@ -82,6 +80,10 @@ type Provider struct {
 	// 同一个锁还保护扫码登录带来的 token / userid / mid（都很短，争用可忽略）。
 	hqMu     sync.RWMutex
 	hqHashes map[string]string
+
+	// covers 缓存 album_id → 真实封面地址（占位图拼法已废弃）。
+	coverMu sync.RWMutex
+	covers  map[string]string
 	quality  string
 	token    string
 	userID   string
@@ -102,7 +104,6 @@ func New(cfg Config) *Provider {
 		trackerBase:  defaultTrackerBase,
 		lyricBase:    defaultLyricBase,
 		lyricCdn:     defaultLyricCdn,
-		coverBase:    defaultCoverBase,
 		gatewayBase:  defaultGatewayBase,
 		hqHashes:     make(map[string]string),
 		quality:      normalizeQuality(cfg.Quality),
@@ -192,7 +193,7 @@ func (p *Provider) Search(ctx context.Context, q string, page, size int) ([]mode
 			Artist:   strings.TrimSpace(s.SingerName),
 			Album:    strings.TrimSpace(s.AlbumName),
 			Duration: seconds(s.Duration.String()),
-			Cover:    p.coverURL(string(s.AlbumID)),
+			Cover:    "", // mobilecdn 不返回封面；album_id 拼出来是通用占位图，别用
 			Fee:      feeOfMobile(s.PayType),
 		})
 	}
@@ -242,7 +243,7 @@ func (p *Provider) searchV2(ctx context.Context, q string, page, size int) ([]mo
 			Artist:   strings.TrimSpace(it.SingerName),
 			Album:    strings.TrimSpace(it.AlbumName),
 			Duration: seconds(it.Duration.String()),
-			Cover:    firstNonEmpty(p.coverFromTemplate(it.Image), p.coverURL(string(it.AlbumID))),
+			Cover:    p.coverFromTemplate(it.Image),
 			Fee:      feeOf(it.PayType, it.Privilege, int(seconds(it.Price.String()))),
 		})
 	}
@@ -331,7 +332,10 @@ func (p *Provider) Resolve(ctx context.Context, t *model.Track) error {
 		return fmt.Errorf("酷狗没有返回播放地址（可能需要会员）")
 	}
 	t.URL = strings.Replace(strings.TrimSpace(info.URL), "http://", "https://", 1)
-	applyPlayInfo(t, info, p.coverURL(string(info.AlbumID)))
+	if t.Cover == "" {
+		t.Cover = p.albumCover(ctx, string(info.AlbumID))
+	}
+	p.applyPlayInfo(t, info, "")
 	return nil
 }
 
@@ -344,11 +348,11 @@ func (p *Provider) fillMetaFromPlayInfo(ctx context.Context, t *model.Track, has
 	if err != nil {
 		return
 	}
-	applyPlayInfo(t, info, p.coverURL(string(info.AlbumID)))
+	p.applyPlayInfo(t, info, "")
 }
 
 // applyPlayInfo 把 playInfo 里的元数据补进曲目（不覆盖已有的非空值）。
-func applyPlayInfo(t *model.Track, info playInfo, cover string) {
+func (p *Provider) applyPlayInfo(t *model.Track, info playInfo, cover string) {
 	if t.Duration <= 0 {
 		t.Duration = seconds(info.TimeLength.String())
 	}
@@ -364,12 +368,9 @@ func applyPlayInfo(t *model.Track, info playInfo, cover string) {
 	if t.Cover == "" || isOldCoverShape(t.Cover) {
 		// 老版本把封面拼成 stdmusic/480/{album_id}.jpg，那是酷狗的通用唱片占位图；
 		// playInfo 里若有 album_img / img（新版是按日期分目录的真实封面）就替换掉。
-		fresh := firstNonEmpty(strings.TrimSpace(info.AlbumImg), strings.TrimSpace(info.Img))
-		switch {
-		case fresh != "" && !isOldCoverShape(fresh):
+		fresh := p.coverFromTemplate(firstNonEmpty(strings.TrimSpace(info.AlbumImg), strings.TrimSpace(info.Img)))
+		if fresh != "" && !isOldCoverShape(fresh) {
 			t.Cover = normalizeCover(fresh)
-		case t.Cover == "":
-			t.Cover = cover
 		}
 	}
 }
@@ -419,7 +420,10 @@ func (p *Provider) TrackDetail(ctx context.Context, id string) (model.Track, err
 		Artist:   strings.TrimSpace(info.SingerName),
 		Album:    strings.TrimSpace(info.AlbumName),
 		Duration: seconds(info.TimeLength.String()),
-		Cover:    firstNonEmpty(strings.TrimSpace(info.AlbumImg), strings.TrimSpace(info.Img), p.coverURL(string(info.AlbumID))),
+		Cover:    firstNonEmpty(strings.TrimSpace(info.AlbumImg), strings.TrimSpace(info.Img)),
+	}
+	if t.Cover == "" {
+		t.Cover = p.albumCover(ctx, string(info.AlbumID))
 	}
 	if t.Name == "" && t.Duration == 0 {
 		return model.Track{}, fmt.Errorf("酷狗查不到这个 hash")
@@ -588,14 +592,6 @@ func (p *Provider) getJSON(ctx context.Context, rawURL string, out any) error {
 		return fmt.Errorf("解析酷狗响应失败: %w", err)
 	}
 	return nil
-}
-
-func (p *Provider) coverURL(albumID string) string {
-	albumID = strings.TrimSpace(albumID)
-	if albumID == "" || albumID == "0" {
-		return ""
-	}
-	return p.coverBase + albumID + ".jpg"
 }
 
 // seconds 把可能带小数的秒数转成 int。

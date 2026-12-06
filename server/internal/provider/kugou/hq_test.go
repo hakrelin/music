@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/hakrelin/music/server/internal/model"
@@ -33,6 +34,8 @@ func TestResolveUsesTrackerFor320k(t *testing.T) {
 			fmt.Fprint(w, `{"status":1,"bitRate":320000,"extName":"mp3","url":["http://fs.kugou.com/a.mp3"]}`)
 		case r.URL.Path == "/app/i/getSongInfo.php":
 			fmt.Fprint(w, `{"errcode":0,"songName":"x","singerName":"y","timeLength":100,"albumid":1}`)
+		case strings.Contains(r.URL.Path, "album/info"):
+			fmt.Fprint(w, `{"status":1,"data":{"imgurl":""}}`)
 		default:
 			t.Fatalf("意外路径 %s", r.URL.Path)
 		}
@@ -63,6 +66,8 @@ func TestResolveFallsBackWhenTrackerDenied(t *testing.T) {
 		case r.URL.Path == "/app/i/getSongInfo.php":
 			fmt.Fprint(w, `{"errcode":0,"url":"http://fs.kugou.com/b.mp3","bitRate":128,
               "songName":"x","singerName":"y","timeLength":100,"albumid":1}`)
+		case strings.Contains(r.URL.Path, "album/info"):
+			fmt.Fprint(w, `{"status":1,"data":{"imgurl":""}}`)
 		default:
 			t.Fatalf("意外路径 %s", r.URL.Path)
 		}

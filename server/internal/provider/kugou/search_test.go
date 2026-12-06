@@ -77,8 +77,8 @@ func TestSearchFallsBackToMobile(t *testing.T) {
 	if total != 7 || len(tracks) != 1 || tracks[0].Name != "m1" {
 		t.Fatalf("回落结果不对: total=%d %+v", total, tracks)
 	}
-	if !strings.Contains(tracks[0].Cover, "/480/603513.jpg") {
-		t.Fatalf("回落封面 = %q", tracks[0].Cover)
+	if tracks[0].Cover != "" {
+		t.Fatalf("mobilecdn 没有封面字段，不该拼占位图: %q", tracks[0].Cover)
 	}
 }
 

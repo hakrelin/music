@@ -76,20 +76,25 @@ func TestSearch(t *testing.T) {
 	if first.Duration != 326 {
 		t.Fatalf("时长 = %d, want 326", first.Duration)
 	}
-	if !strings.Contains(first.Cover, "603513.jpg") {
-		t.Fatalf("封面 = %q", first.Cover)
+	if first.Cover != "" {
+		t.Fatalf("mobilecdn 没有封面字段，不该拼占位图: %q", first.Cover)
 	}
 	// album_id 是字符串、duration 带小数的情况
 	if tracks[1].Duration != 214 {
 		t.Fatalf("第二条时长 = %d, want 214", tracks[1].Duration)
 	}
-	if !strings.Contains(tracks[1].Cover, "12345.jpg") {
-		t.Fatalf("第二条封面 = %q", tracks[1].Cover)
+	if tracks[1].Cover != "" {
+		t.Fatalf("第二条封面 = %q（预期空）", tracks[1].Cover)
 	}
 }
 
 func TestResolve(t *testing.T) {
 	p := newTestProvider(t, func(w http.ResponseWriter, r *http.Request) {
+		// Resolve 会先取 playInfo，缺封面时再查一次 album/info
+		if strings.Contains(r.URL.Path, "album/info") {
+			fmt.Fprint(w, `{"status":1,"data":{"imgurl":"http://imge.kugou.com/stdmusic/{size}/20200417/x.jpg"}}`)
+			return
+		}
 		if r.URL.Query().Get("cmd") != "playInfo" {
 			t.Fatalf("cmd = %q", r.URL.Query().Get("cmd"))
 		}
@@ -106,8 +111,8 @@ func TestResolve(t *testing.T) {
 	if m.Duration != 326 || m.Artist != "GET IN THE RING" {
 		t.Fatalf("补齐字段失败: %+v", m)
 	}
-	if !strings.Contains(m.Cover, "603513.jpg") {
-		t.Fatalf("封面 = %q", m.Cover)
+	if !strings.Contains(m.Cover, "/stdmusic/480/20200417/x.jpg") {
+		t.Fatalf("应从 album/info 取到真实封面: %q", m.Cover)
 	}
 }
 
