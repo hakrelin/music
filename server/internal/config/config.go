@@ -47,9 +47,13 @@ type BilibiliConfig struct {
 
 // KugouConfig 是酷狗音源的配置。
 //
-// 酷狗的移动端接口不需要登录，所以只有一个开关（默认开）。
+// 匿名即可搜索/播放免费曲目；扫码登录后带上 token/userid，
+// 付费曲目才有机会拿到 320k。mid 是设备标识，登录后要固定复用。
 type KugouConfig struct {
-	Enabled bool `json:"enabled"`
+	Enabled bool   `json:"enabled"`
+	Token   string `json:"token,omitempty"`
+	UserID  string `json:"userId,omitempty"`
+	MID     string `json:"mid,omitempty"`
 }
 
 // Config 是完整服务端配置，JSON 字段名与 docs/architecture.md §6 一致。

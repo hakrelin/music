@@ -47,6 +47,87 @@ const biliQRHint = ref('');
 let biliPollTimer = 0;
 let biliQRRequest: AbortController | undefined;
 
+/* ——— 酷狗状态 & 扫码 ——— */
+const kugouStatus = ref<import('@/api/admin').KugouStatus | null>(null);
+const kugouQR = ref<QRCreateResp | null>(null);
+const kugouQRState = ref('');
+const kugouQRHint = ref('');
+let kugouPollTimer = 0;
+let kugouQRRequest: AbortController | undefined;
+
+function stopKugouPoll() {
+  window.clearTimeout(kugouPollTimer);
+  kugouQRRequest?.abort();
+  kugouQRRequest = undefined;
+}
+
+async function refreshKugouStatus() {
+  try {
+    kugouStatus.value = await adminApi.kugouStatus();
+  } catch (e) {
+    ui.error(e instanceof Error ? e.message : '读取酷狗登录态失败');
+  }
+}
+
+async function startKugouQR() {
+  stopKugouPoll();
+  const request = new AbortController();
+  kugouQRRequest = request;
+  kugouQR.value = null;
+  kugouQRState.value = 'loading';
+  kugouQRHint.value = '正在生成酷狗二维码…';
+  try {
+    const qr = await adminApi.kugouQRCreate(request.signal);
+    if (request.signal.aborted) return;
+    kugouQR.value = qr;
+    kugouQRState.value = 'waiting';
+    kugouQRHint.value = '请用酷狗音乐 App 扫码并在手机上确认';
+    kugouPollTimer = window.setTimeout(() => void pollKugouQR(qr.key, request), 2200);
+  } catch (e) {
+    if (request.signal.aborted) return;
+    kugouQRState.value = 'error';
+    kugouQRHint.value = e instanceof Error ? e.message : '生成二维码失败';
+    ui.error(kugouQRHint.value);
+  }
+}
+
+async function pollKugouQR(key: string, request: AbortController) {
+  if (request.signal.aborted) return;
+  try {
+    const res = await adminApi.kugouQRPoll(key, request.signal);
+    if (request.signal.aborted) return;
+    if (res.status === 4) {
+      stopKugouPoll();
+      kugouQRState.value = 'confirmed';
+      kugouQRHint.value = res.nickname ? `已登录：${res.nickname}` : '已登录';
+      kugouQR.value = null;
+      if (res.config) applyConfig(res.config);
+      ui.ok('酷狗扫码登录成功，token 已保存并生效');
+      void refreshKugouStatus();
+      return;
+    }
+    if (res.status === 0) {
+      stopKugouPoll();
+      kugouQRState.value = 'expired';
+      kugouQRHint.value = '二维码已过期，请刷新重试';
+      return;
+    }
+    if (res.status === 2) {
+      kugouQRState.value = 'scanned';
+      kugouQRHint.value = '已扫码，请在手机上确认登录';
+    } else {
+      kugouQRState.value = 'waiting';
+      kugouQRHint.value = '请用酷狗音乐 App 扫码并在手机上确认';
+    }
+    kugouPollTimer = window.setTimeout(() => void pollKugouQR(key, request), 2200);
+  } catch (e) {
+    if (request.signal.aborted) return;
+    stopKugouPoll();
+    kugouQRState.value = 'error';
+    kugouQRHint.value = e instanceof Error ? e.message : '轮询扫码状态失败';
+  }
+}
+
 /* ——— 对象存储 ——— */
 interface StorageDraftAccount {
   existingIndex?: number;
@@ -122,6 +203,7 @@ async function loadAll() {
   try {
     const snap = await adminApi.config();
     applyConfig(snap);
+    void refreshKugouStatus();
   } catch (e) {
     ui.error(e instanceof Error ? e.message : '加载后台配置失败');
   } finally {
@@ -458,6 +540,7 @@ onMounted(() => void checkSession());
 onBeforeUnmount(() => {
   stopWyPoll();
   stopBiliPoll();
+  stopKugouPoll();
 });
 </script>
 
@@ -770,6 +853,64 @@ onBeforeUnmount(() => {
                 </button>
               </div>
             </form>
+          </section>
+
+          <!-- 酷狗音乐：扫码登录（付费曲目高码率需要登录态） -->
+          <section v-if="cfg" class="card" aria-label="酷狗登录态">
+            <div class="card-head">
+              <div>
+                <h2>酷狗音乐</h2>
+                <p class="sub">
+                  匿名即可搜歌与播放免费曲目（320k）；登录后付费/会员曲目才有机会拿到高码率。
+                </p>
+              </div>
+              <span class="tag" :class="kugouStatus?.loggedIn ? '' : 'gold'">
+                {{ kugouStatus?.loggedIn ? '已登录' : '未登录' }}
+              </span>
+            </div>
+            <div class="status-grid">
+              <div class="status-item">
+                <span>登录用户</span>
+                <b>{{ kugouStatus?.loggedIn ? kugouStatus.userId || '已登录' : '未登录' }}</b>
+              </div>
+              <div class="status-item">
+                <span>设备 MID</span>
+                <b class="mono">{{ (kugouStatus?.mid || '').slice(0, 12) || '-' }}</b>
+              </div>
+              <div class="status-item">
+                <span>状态</span>
+                <b>{{ kugouStatus?.message || '-' }}</b>
+              </div>
+            </div>
+            <div class="qr-area">
+              <div class="qr-actions">
+                <button class="btn btn-primary btn-sm" type="button" @click="startKugouQR">
+                  {{ kugouQR ? '刷新酷狗二维码' : '扫码登录酷狗' }}
+                </button>
+                <button class="btn btn-ghost btn-sm" type="button" @click="refreshKugouStatus">
+                  检测登录态
+                </button>
+                <button
+                  v-if="kugouQR"
+                  class="btn btn-ghost btn-sm"
+                  type="button"
+                  @click="
+                    stopKugouPoll();
+                    kugouQR = null;
+                    kugouQRHint = '';
+                  "
+                >
+                  取消扫码
+                </button>
+              </div>
+              <div v-if="kugouQR" class="qr-preview">
+                <img :src="kugouQR.qrSvgDataUrl" alt="酷狗登录二维码" class="qr-img" />
+                <p class="qr-hint" :class="{ expired: kugouQRState === 'expired' }">
+                  {{ kugouQRHint }}
+                </p>
+              </div>
+              <p v-else-if="kugouQRHint" class="qr-hint">{{ kugouQRHint }}</p>
+            </div>
           </section>
         </div>
 

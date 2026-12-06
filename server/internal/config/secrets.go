@@ -21,6 +21,7 @@ type Secrets struct {
 	Auth        AuthSecrets       `json:"auth,omitempty"`
 	Netease     NeteaseSecrets    `json:"netease,omitempty"`
 	Bilibili    BilibiliSecrets   `json:"bilibili,omitempty"`
+	Kugou       KugouSecrets      `json:"kugou,omitempty"`
 	Storage     *ObjectStorage    `json:"storage,omitempty"`
 	Keys        map[string]string `json:"keys,omitempty"`
 	DeletedKeys []string          `json:"deletedKeys,omitempty"`
@@ -42,6 +43,14 @@ type BilibiliSecrets struct {
 	Enabled  *bool   `json:"enabled,omitempty"`
 	UseLogin *bool   `json:"useLogin,omitempty"`
 	Cookie   *string `json:"cookie,omitempty"`
+}
+
+// KugouSecrets 管理酷狗开关与扫码登录得到的 token / userid / 设备 mid。
+type KugouSecrets struct {
+	Enabled *bool   `json:"enabled,omitempty"`
+	Token   *string `json:"token,omitempty"`
+	UserID  *string `json:"userId,omitempty"`
+	MID     *string `json:"mid,omitempty"`
 }
 
 // Clone 返回 Secrets 的深拷贝。
@@ -66,6 +75,22 @@ func (s Secrets) Clone() Secrets {
 	if s.Bilibili.Cookie != nil {
 		v := *s.Bilibili.Cookie
 		cp.Bilibili.Cookie = &v
+	}
+	if s.Kugou.Enabled != nil {
+		v := *s.Kugou.Enabled
+		cp.Kugou.Enabled = &v
+	}
+	if s.Kugou.Token != nil {
+		v := *s.Kugou.Token
+		cp.Kugou.Token = &v
+	}
+	if s.Kugou.UserID != nil {
+		v := *s.Kugou.UserID
+		cp.Kugou.UserID = &v
+	}
+	if s.Kugou.MID != nil {
+		v := *s.Kugou.MID
+		cp.Kugou.MID = &v
 	}
 	if s.Storage != nil {
 		st := *s.Storage
@@ -191,6 +216,18 @@ func ApplySecrets(cfg *Config, s Secrets) {
 		clean := SanitizeCookie(*s.Bilibili.Cookie)
 		cfg.Bilibili.Cookie = clean
 		cfg.BilibiliCookie = clean
+	}
+	if s.Kugou.Enabled != nil {
+		cfg.Kugou.Enabled = *s.Kugou.Enabled
+	}
+	if s.Kugou.Token != nil {
+		cfg.Kugou.Token = strings.TrimSpace(*s.Kugou.Token)
+	}
+	if s.Kugou.UserID != nil {
+		cfg.Kugou.UserID = strings.TrimSpace(*s.Kugou.UserID)
+	}
+	if s.Kugou.MID != nil {
+		cfg.Kugou.MID = strings.TrimSpace(*s.Kugou.MID)
 	}
 	if s.Storage != nil {
 		st := *s.Storage

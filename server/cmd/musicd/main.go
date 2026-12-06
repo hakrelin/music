@@ -81,6 +81,9 @@ func run() error {
 
 	// 酷狗：移动端接口不需要登录，只按开关决定是否注册。
 	kugouProvider := kugou.New(kugou.Config{Enabled: cfg.Kugou.Enabled})
+	if cfg.Kugou.Token != "" {
+		kugouProvider.SetAuth(cfg.Kugou.Token, cfg.Kugou.UserID, cfg.Kugou.MID)
+	}
 	if cfg.Kugou.Enabled {
 		reg.Register(kugouProvider)
 	}
@@ -90,6 +93,7 @@ func run() error {
 		"biliEnabled", cfg.Bilibili.Enabled,
 		"biliUseLogin", cfg.Bilibili.UseLogin,
 		"kugouEnabled", cfg.Kugou.Enabled,
+		"kugouLoggedIn", cfg.Kugou.Token != "",
 		"secretsFile", meta.SecretsPath,
 	)
 

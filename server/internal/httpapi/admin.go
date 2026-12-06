@@ -57,6 +57,9 @@ func (s *Server) registerAdminRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/admin/bilibili/status", s.requireAdmin(s.handleAdminBiliStatus))
 	mux.HandleFunc("POST /api/admin/bilibili/qr/create", s.requireAdmin(s.handleAdminBiliQRCreate))
 	mux.HandleFunc("POST /api/admin/bilibili/qr/poll", s.requireAdmin(s.handleAdminBiliQRPoll))
+
+	// 酷狗：状态 + 扫码登录（套餐/会员相关的高码率需要登录态）
+	s.registerKugouAdminRoutes(mux)
 }
 
 // ---- 会话与鉴权 ----

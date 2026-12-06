@@ -120,4 +120,33 @@ export const adminApi = {
       body: JSON.stringify({ key }),
       signal,
     }),
+
+  kugouStatus: () => adminFetch<KugouStatus>('/kugou/status'),
+  kugouQRCreate: (signal: AbortSignal) =>
+    adminFetch<QRCreateResp>('/kugou/qr/create', { method: 'POST', body: '{}', signal }),
+  kugouQRPoll: (key: string, signal: AbortSignal) =>
+    adminFetch<KugouQRPollResp>('/kugou/qr/poll', {
+      method: 'POST',
+      body: JSON.stringify({ key }),
+      signal,
+    }),
 };
+
+/** 酷狗登录态（后台展示用）。 */
+export interface KugouStatus {
+  configured: boolean;
+  enabled: boolean;
+  loggedIn: boolean;
+  userId?: string;
+  mid?: string;
+  message?: string;
+}
+
+/** 酷狗扫码状态：0 过期 / 1 等待 / 2 已扫待确认 / 4 成功。 */
+export interface KugouQRPollResp {
+  status: number;
+  userId?: string;
+  nickname?: string;
+  saved?: boolean;
+  config?: AdminConfigSnapshot;
+}

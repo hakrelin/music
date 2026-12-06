@@ -66,12 +66,19 @@ type Provider struct {
 	lyricBase   string
 	lyricCdn    string
 	coverBase   string
+	// loginEndPoint 只给测试用：默认指向 login-user.kugou.com。
+	loginEndPoint string
 
 	// hqMu / hqHashes：搜索时记下「128k hash → 320k hash」。
 	// tracker 接口按 hash 自身品质返回文件，所以想拿 320k 必须用 320k 的 hash；
 	// Track.ID 用 128k hash（对缓存/日志更稳），这里做一层旁路映射。
+	//
+	// 同一个锁还保护扫码登录带来的 token / userid / mid（都很短，争用可忽略）。
 	hqMu     sync.RWMutex
 	hqHashes map[string]string
+	token    string
+	userID   string
+	mid      string
 }
 
 // New 构造酷狗音源。
@@ -352,6 +359,12 @@ func (p *Provider) trackerResolve(ctx context.Context, hash string) (string, err
 	key := hex.EncodeToString(sum[:])
 	u := fmt.Sprintf("%s/i/v2/?key=%s&hash=%s&br=hq&appid=1005&pid=2&cmd=25&behavior=play",
 		p.trackerBase, key, url.QueryEscape(hash))
+	if token, userID := p.Token(), p.UserID(); token != "" {
+		u += "&token=" + url.QueryEscape(token)
+		if userID != "" {
+			u += "&userid=" + url.QueryEscape(userID)
+		}
+	}
 	var resp struct {
 		Status   int           `json:"status"`
 		BitRate  int           `json:"bitRate"`
@@ -427,6 +440,12 @@ func (p *Provider) playInfo(ctx context.Context, hash string) (playInfo, error) 
 		return playInfo{}, fmt.Errorf("酷狗曲目缺少 hash")
 	}
 	u := fmt.Sprintf("%s/app/i/getSongInfo.php?cmd=playInfo&hash=%s", p.playBase, url.QueryEscape(hash))
+	if token, userID := p.Token(), p.UserID(); token != "" {
+		u += "&token=" + url.QueryEscape(token)
+		if userID != "" {
+			u += "&userid=" + url.QueryEscape(userID)
+		}
+	}
 	var info playInfo
 	if err := p.getJSON(ctx, u, &info); err != nil {
 		return playInfo{}, err

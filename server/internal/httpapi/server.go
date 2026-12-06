@@ -26,6 +26,7 @@ import (
 	"github.com/hakrelin/music/server/internal/provider"
 	"github.com/hakrelin/music/server/internal/provider/bilibili"
 	"github.com/hakrelin/music/server/internal/provider/demo"
+	"github.com/hakrelin/music/server/internal/provider/kugou"
 	"github.com/hakrelin/music/server/internal/provider/netease"
 	"github.com/hakrelin/music/server/internal/storage"
 	"github.com/hakrelin/music/server/internal/stickers"
@@ -42,6 +43,7 @@ type Server struct {
 	demo         *demo.Provider // 仅 demo provider 启用时非 nil
 	netease      *netease.Provider
 	bilibili     *bilibili.Provider
+	kugou        *kugou.Provider
 	cache        *storage.Holder
 	cacheResolve storage.Resolver
 	rebuildCache func(config.Config) *storage.Cache
@@ -65,6 +67,7 @@ type Options struct {
 	Demo         *demo.Provider
 	Netease      *netease.Provider
 	Bilibili     *bilibili.Provider
+	Kugou        *kugou.Provider
 	Cache        *storage.Holder
 	CacheResolve storage.Resolver
 	RebuildCache func(config.Config) *storage.Cache
@@ -97,6 +100,13 @@ func New(opts Options) *Server {
 			UseLogin: opts.Config.Bilibili.UseLogin,
 		})
 	}
+	kg := opts.Kugou
+	if kg == nil {
+		kg = kugou.New(kugou.Config{Enabled: opts.Config.Kugou.Enabled})
+		if opts.Config.Kugou.Token != "" {
+			kg.SetAuth(opts.Config.Kugou.Token, opts.Config.Kugou.UserID, opts.Config.Kugou.MID)
+		}
+	}
 	return &Server{
 		cfg:           opts.Config.Clone(),
 		meta:          meta,
@@ -105,6 +115,7 @@ func New(opts Options) *Server {
 		demo:          opts.Demo,
 		netease:       wy,
 		bilibili:      bili,
+		kugou:         kg,
 		cache:         opts.Cache,
 		cacheResolve:  opts.CacheResolve,
 		rebuildCache:  opts.RebuildCache,
