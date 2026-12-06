@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
@@ -116,15 +117,16 @@ func (p *Provider) SearchPlaylists(ctx context.Context, q string, page, size int
 	return out, total, nil
 }
 
-// Playlist 取歌单详情。id 可以是纯数字 specialid，也可以直接贴歌单链接。
+// Playlist 取歌单详情。id 支持四种输入：
+//
+//	8525700                                      普通歌单 ID
+//	https://www.kugou.com/yy/special/single/8525700.html
+//	https://t1.kugou.com/xxxx                     分享短链（会跟 302 跳转解析）
+//	https://m.kugou.com/plist/list/collection_…  精选集 → 明确提示不支持
 func (p *Provider) Playlist(ctx context.Context, id string) (model.Playlist, []model.Track, error) {
-	raw := strings.TrimSpace(id)
-	if strings.Contains(raw, "collection_") {
-		return model.Playlist{}, nil, fmt.Errorf("这是酷狗精选集（collection），匿名接口取不到曲目，请换一个普通歌单")
-	}
-	specialID := parseSpecialID(raw)
-	if specialID == "" || specialID == "0" {
-		return model.Playlist{}, nil, fmt.Errorf("酷狗歌单 ID 不合法：%s", id)
+	specialID, err := p.resolvePlaylistID(ctx, strings.TrimSpace(id))
+	if err != nil {
+		return model.Playlist{}, nil, err
 	}
 	var tracks []model.Track
 	page := 1
@@ -182,6 +184,105 @@ func parseSpecialID(raw string) string {
 		return m[1]
 	}
 	return ""
+}
+
+// resolvePlaylistID 把各种输入统一成 specialid。
+//
+// 分享短链（t1.kugou.com/xxx）会 302 到 m.kugou.com/share/zlist.html?…，
+// 里面可能是普通歌单，也可能是精选集（global_collection_id=collection_3_…）；
+// 后者匿名接口取不到曲目，直接给出可操作的提示。
+func (p *Provider) resolvePlaylistID(ctx context.Context, raw string) (string, error) {
+	if raw == "" {
+		return "", fmt.Errorf("酷狗歌单 ID 为空")
+	}
+	if strings.Contains(raw, "collection_") {
+		return "", errCollectionPlaylist
+	}
+	if !strings.HasPrefix(raw, "http://") && !strings.HasPrefix(raw, "https://") {
+		// 纯数字 / 直接贴的链接片段
+		id := parseSpecialID(raw)
+		if id == "" || id == "0" {
+			return "", fmt.Errorf("酷狗歌单 ID 不合法：%s", raw)
+		}
+		return id, nil
+	}
+
+	// 跟着 302 走，最多 3 跳；只看 Location，不下载页面。
+	link := raw
+	for hop := 0; hop < 3; hop++ {
+		next, collection, id, err := p.followOnce(ctx, link)
+		if err != nil {
+			return "", fmt.Errorf("解析酷狗分享链接失败：%w", err)
+		}
+		if collection {
+			return "", errCollectionPlaylist
+		}
+		if id != "" {
+			return id, nil
+		}
+		if next == "" || next == link {
+			break
+		}
+		link = next
+	}
+	return "", fmt.Errorf("这个酷狗链接里没找到歌单 ID，请用「www.kugou.com/yy/special/single/<ID>.html」这种歌单链接")
+}
+
+// errCollectionPlaylist 是精选集的统一提示文案。
+var errCollectionPlaylist = fmt.Errorf("这是酷狗精选集/用户歌单（collection），匿名接口取不到曲目，请换一个普通歌单")
+
+// followOnce 发一次不跟随跳转的请求，返回下一跳地址、是否精选集、解析出的 specialid。
+func (p *Provider) followOnce(ctx context.Context, link string) (next string, collection bool, id string, err error) {
+	req, rerr := http.NewRequestWithContext(ctx, http.MethodGet, link, nil)
+	if rerr != nil {
+		return "", false, "", rerr
+	}
+	req.Header.Set("User-Agent", deviceUA)
+	req.Header.Set("Referer", "https://m.kugou.com/")
+	client := *p.client
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, derr := client.Do(req)
+	if derr != nil {
+		return "", false, "", derr
+	}
+	defer resp.Body.Close()
+
+	// 先看这一跳的 URL 本身能否解析出 ID
+	if cid, isCol := parseURLForID(link); isCol {
+		return "", true, "", nil
+	} else if cid != "" {
+		return "", false, cid, nil
+	}
+
+	loc := resp.Header.Get("Location")
+	if loc == "" {
+		return "", false, "", nil
+	}
+	if cid, isCol := parseURLForID(loc); isCol {
+		return "", true, "", nil
+	} else if cid != "" {
+		return "", false, cid, nil
+	}
+	return loc, false, "", nil
+}
+
+// parseURLForID 从链接里解析 specialid（或识别出精选集）。
+func parseURLForID(link string) (id string, collection bool) {
+	if strings.Contains(link, "collection_") || strings.Contains(link, "global_collection_id=") {
+		return "", true
+	}
+	// /special/single/8525700.html
+	if m := regexp.MustCompile(`/special/single/(\d{3,})`).FindStringSubmatch(link); m != nil {
+		return m[1], false
+	}
+	// /plist/list/8525700
+	if m := regexp.MustCompile(`/plist/list/(\d{3,})`).FindStringSubmatch(link); m != nil {
+		return m[1], false
+	}
+	if m := regexp.MustCompile(`[?&]specialid=(\d{3,})`).FindStringSubmatch(link); m != nil {
+		return m[1], false
+	}
+	return "", false
 }
 
 // splitFileName 把酷狗的 "歌手 - 歌名" 拆成两段；没有分隔符就整体当歌名。
