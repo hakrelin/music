@@ -337,9 +337,49 @@ func applyPlayInfo(t *model.Track, info playInfo, cover string) {
 	if t.Album == "" {
 		t.Album = strings.TrimSpace(info.AlbumName)
 	}
-	if t.Cover == "" {
-		t.Cover = firstNonEmpty(strings.TrimSpace(info.AlbumImg), strings.TrimSpace(info.Img), cover)
+	if t.Cover == "" || isOldCoverShape(t.Cover) {
+		// 老版本把封面拼成 stdmusic/480/{album_id}.jpg，那是酷狗的通用唱片占位图；
+		// playInfo 里若有 album_img / img（新版是按日期分目录的真实封面）就替换掉。
+		fresh := firstNonEmpty(strings.TrimSpace(info.AlbumImg), strings.TrimSpace(info.Img))
+		switch {
+		case fresh != "" && !isOldCoverShape(fresh):
+			t.Cover = normalizeCover(fresh)
+		case t.Cover == "":
+			t.Cover = cover
+		}
 	}
+}
+
+// isOldCoverShape 判断是不是「按 album_id 直接拼」的老封面（酷狗对它返回占位图）。
+func isOldCoverShape(u string) bool {
+	u = strings.TrimSpace(u)
+	i := strings.Index(u, "/stdmusic/")
+	if i < 0 {
+		return false
+	}
+	parts := strings.Split(u[i+len("/stdmusic/"):], "/")
+	if len(parts) != 2 {
+		return false
+	}
+	name := strings.TrimSuffix(parts[1], ".jpg")
+	if name == "" {
+		return false
+	}
+	for _, r := range name {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// normalizeCover 统一成 https。
+func normalizeCover(u string) string {
+	u = strings.TrimSpace(u)
+	if strings.HasPrefix(u, "http://") {
+		return "https://" + strings.TrimPrefix(u, "http://")
+	}
+	return u
 }
 
 // TrackDetail 补齐单曲元数据（点歌时兜底时长/封面）。
