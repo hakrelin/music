@@ -45,6 +45,13 @@ type BilibiliConfig struct {
 	Cookie   string `json:"cookie"`
 }
 
+// KugouConfig 是酷狗音源的配置。
+//
+// 酷狗的移动端接口不需要登录，所以只有一个开关（默认开）。
+type KugouConfig struct {
+	Enabled bool `json:"enabled"`
+}
+
 // Config 是完整服务端配置，JSON 字段名与 docs/architecture.md §6 一致。
 type Config struct {
 	HTTPAddr        string            `json:"httpAddr"`
@@ -53,6 +60,7 @@ type Config struct {
 	NeteaseCookie   string            `json:"neteaseCookie"`
 	BilibiliCookie  string            `json:"bilibiliCookie,omitempty"` // 平铺兼容写法
 	Bilibili        BilibiliConfig    `json:"bilibili"`
+	Kugou           KugouConfig       `json:"kugou"`
 	Site            Site              `json:"site"`
 	RootPassword    string            `json:"rootPassword"`
 	AdminPassword   string            `json:"adminPassword"`
@@ -133,6 +141,7 @@ func Default() Config {
 			UseLogin: true,
 			Cookie:   "",
 		},
+		Kugou: KugouConfig{Enabled: true},
 		Site: Site{
 			Name:    "茶与金平糖",
 			Tagline: "和大家一起听歌",
@@ -319,6 +328,7 @@ func applyEnv(cfg *Config) []string {
 		overrides = append(overrides, "MUSIC_BILIBILI_COOKIE")
 	}
 	setBool("MUSIC_BILIBILI_ENABLED", &cfg.Bilibili.Enabled)
+	setBool("MUSIC_KUGOU_ENABLED", &cfg.Kugou.Enabled)
 	setBool("MUSIC_BILIBILI_USE_LOGIN", &cfg.Bilibili.UseLogin)
 	if v, ok := os.LookupEnv("MUSIC_DATA_DIR"); ok {
 		cfg.DataDir = strings.TrimSpace(v)

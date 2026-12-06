@@ -8,6 +8,9 @@
     "useLogin": true,
     "cookie": ""
   },
+  "kugou": {
+    "enabled": true
+  },
   "site": {
     "name": "茶与金平糖",
     "tagline": "和大家一起听歌"

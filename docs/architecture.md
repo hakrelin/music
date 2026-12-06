@@ -205,6 +205,8 @@ type Provider interface {
   "httpAddr": ":8080",
   "provider": "auto",              // auto: 有 cookie 用 wy，否则 demo
   "neteaseCookie": "",
+  "bilibili": { "enabled": true, "useLogin": true, "cookie": "" },
+  "kugou": { "enabled": true },          // 酷狗不需要 cookie，只有开关
   "site": { "name": "茶与金平糖", "tagline": "和大家一起听歌" },
   "rootPassword": "654321",
   "adminPassword": "123456",
@@ -295,3 +297,9 @@ location / {
 - 新增独立密钥配置文件（`server/secrets.example.json`，运行时默认 `<dataDir>/secrets.json` 或 `server/secrets.local.json`，权限 `0600`），统一管理超管/管理员口令、网易云与 B 站显式 Cookie、多吉云对象存储账号及自定义 `keys` 字典，向后兼容既有 `config.json`。
 - 房间主播放区封面默认改为无大封面（`coverVisible` 默认 `false`，用户可手动切换并持久化，底栏和队列缩略图保持不变）。
 - 新增 `/admin` 管理员后台与 `/api/admin/**` 接口：以专用 `rootPassword` 认证（常量时间比较、IP 登录限流、`HttpOnly; SameSite=Strict` 会话 Cookie），支持网易云与 B 站纯标准库二维码扫码登录（`server/internal/qrcode`）、显式 Cookie 配置、对象存储与自定义 Key 配置及口令修改，落盘并热生效。
+
+## 酷狗音乐音源（2026-12-06）
+
+- 新增 `server/internal/provider/kugou`（`source = "kg"`）：走酷狗移动端公开接口，无需登录。搜索 `mobilecdn.kugou.com/api/v3/search/song`（`page` / `pagesize`，返回 `total` 与 `hash` / `320hash` / `album_id` / `duration`），取址 `m.kugou.com/app/i/getSongInfo.php?cmd=playInfo&hash=…`（通常 128k mp3，地址带时效），歌词 `krcs.kugou.com/search` → `lyrics.kugou.com/download`（base64 LRC，去 BOM）。封面用 `imge.kugou.com/stdmusic/480/{album_id}.jpg`。
+- 能力边界：只实现「搜索 + 取址 + 歌词 + TrackDetail」，`Playlist` / `UserPlaylists` 明确返回错误（电台只用主音源，不受影响）。
+- 配置：`kugou.enabled`（默认 `true`）或环境变量 `MUSIC_KUGOU_ENABLED`；`/api/config` 的 `sources` 增加 `{id:"kg", label:"酷狗音乐"}`，前端点歌面板自动多出「酷狗音乐」切换项，无需前端改动。

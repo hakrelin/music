@@ -229,6 +229,7 @@ func (s *Server) sources() []sourceOut {
 	labels := map[string]string{
 		"wy":   "网易云音乐",
 		"bili": "哔哩哔哩",
+		"kg":   "酷狗音乐",
 		"demo": "演示电台",
 	}
 	primary := s.hub.PrimaryProvider()
@@ -241,10 +242,12 @@ func (s *Server) sources() []sourceOut {
 			return 1
 		case "bili":
 			return 2
-		case "demo":
+		case "kg":
 			return 3
-		default:
+		case "demo":
 			return 4
+		default:
+			return 5
 		}
 	}
 	raw := s.reg.Names()

@@ -28,6 +28,7 @@ import (
 	"github.com/hakrelin/music/server/internal/provider"
 	"github.com/hakrelin/music/server/internal/provider/bilibili"
 	"github.com/hakrelin/music/server/internal/provider/demo"
+	"github.com/hakrelin/music/server/internal/provider/kugou"
 	"github.com/hakrelin/music/server/internal/provider/netease"
 	"github.com/hakrelin/music/server/internal/storage"
 	"github.com/hakrelin/music/server/internal/stickers"
@@ -77,11 +78,18 @@ func run() error {
 	if cfg.Bilibili.Enabled {
 		reg.Register(biliProvider)
 	}
+
+	// 酷狗：移动端接口不需要登录，只按开关决定是否注册。
+	kugouProvider := kugou.New(kugou.Config{Enabled: cfg.Kugou.Enabled})
+	if cfg.Kugou.Enabled {
+		reg.Register(kugouProvider)
+	}
 	logger.Info("provider 就绪",
 		"primary", primary,
 		"sources", reg.Names(),
 		"biliEnabled", cfg.Bilibili.Enabled,
 		"biliUseLogin", cfg.Bilibili.UseLogin,
+		"kugouEnabled", cfg.Kugou.Enabled,
 		"secretsFile", meta.SecretsPath,
 	)
 

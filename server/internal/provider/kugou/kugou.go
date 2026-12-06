@@ -1,0 +1,355 @@
+// Package kugou 是酷狗音乐音源（source = "kg"）。
+//
+// 用的是酷狗移动端那套公开接口，不需要登录：
+//
+//	搜索   http://mobilecdn.kugou.com/api/v3/search/song?keyword=..&page=..&pagesize=..
+//	取址   http://m.kugou.com/app/i/getSongInfo.php?cmd=playInfo&hash=<hash>
+//	歌词   http://krcs.kugou.com/search?hash=<hash>  →  lyrics.kugou.com/download
+//
+// 能力边界（和 B 站一致，够用就好）：
+//   - 只做「搜索 + 取播放地址 + 歌词」，不支持歌单（Playlist / UserPlaylists 返回错误）；
+//   - 播放地址通常是 128k mp3，偶有 320k 也按接口返回的原样用；
+//   - 返回的地址有时效性（URL 里带时间戳），失败时 hub 会重新要一次。
+package kugou
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/hakrelin/music/server/internal/model"
+)
+
+const (
+	sourceName = "kg"
+
+	defaultMobileBase = "http://mobilecdn.kugou.com"
+	defaultPlayBase   = "http://m.kugou.com"
+	defaultLyricBase  = "http://krcs.kugou.com"
+	defaultLyricCdn   = "http://lyrics.kugou.com"
+	defaultCoverBase  = "https://imge.kugou.com/stdmusic/480/"
+
+	maxBodyBytes = 4 << 20
+	userAgent    = "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 " +
+		"(KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36"
+)
+
+// Config 是酷狗音源配置。目前只需要开关和超时，接口本身不需要登录态。
+type Config struct {
+	Enabled        bool
+	TimeoutSeconds int
+}
+
+// Provider 实现 provider.Provider 与 provider.DetailProvider。
+type Provider struct {
+	client *http.Client
+
+	mobileBase string
+	playBase   string
+	lyricBase  string
+	lyricCdn   string
+	coverBase  string
+}
+
+// New 构造酷狗音源。
+func New(cfg Config) *Provider {
+	timeout := time.Duration(cfg.TimeoutSeconds) * time.Second
+	if timeout <= 0 {
+		timeout = 15 * time.Second
+	}
+	return &Provider{
+		client:     &http.Client{Timeout: timeout},
+		mobileBase: defaultMobileBase,
+		playBase:   defaultPlayBase,
+		lyricBase:  defaultLyricBase,
+		lyricCdn:   defaultLyricCdn,
+		coverBase:  defaultCoverBase,
+	}
+}
+
+// Name 返回音源标识，前端用它区分 track.source。
+func (p *Provider) Name() string { return sourceName }
+
+type searchResp struct {
+	Status int `json:"status"`
+	Data   struct {
+		Total int        `json:"total"`
+		Info  []songItem `json:"info"`
+	} `json:"data"`
+	Error string `json:"error"`
+}
+
+type songItem struct {
+	SongName   string      `json:"songname"`
+	SingerName string      `json:"singername"`
+	AlbumName  string      `json:"album_name"`
+	AlbumID    flexID      `json:"album_id"`
+	Duration   json.Number `json:"duration"` // 秒
+	Hash       string      `json:"hash"`
+	Hash320    string      `json:"320hash"`
+	Privilege  int         `json:"privilege"`
+	PayType    int         `json:"pay_type"`
+}
+
+// flexID 兼容 album_id 既可能是数字也可能是字符串。
+type flexID string
+
+func (f *flexID) UnmarshalJSON(b []byte) error {
+	s := strings.Trim(strings.TrimSpace(string(b)), `"`)
+	if s == "null" {
+		s = ""
+	}
+	*f = flexID(s)
+	return nil
+}
+
+// Search 关键词搜索。page 从 1 开始，size 为每页条数。
+func (p *Provider) Search(ctx context.Context, q string, page, size int) ([]model.Track, int, error) {
+	q = strings.TrimSpace(q)
+	if q == "" {
+		return nil, 0, fmt.Errorf("搜索词为空")
+	}
+	if page <= 0 {
+		page = 1
+	}
+	if size <= 0 || size > 50 {
+		size = 20
+	}
+	u := fmt.Sprintf("%s/api/v3/search/song?format=json&keyword=%s&page=%d&pagesize=%d",
+		p.mobileBase, url.QueryEscape(q), page, size)
+	var resp searchResp
+	if err := p.getJSON(ctx, u, &resp); err != nil {
+		return nil, 0, err
+	}
+	if resp.Status != 0 && resp.Status != 1 && len(resp.Data.Info) == 0 {
+		return nil, 0, fmt.Errorf("酷狗搜索返回 status=%d %s", resp.Status, resp.Error)
+	}
+	out := make([]model.Track, 0, len(resp.Data.Info))
+	for _, s := range resp.Data.Info {
+		id := strings.TrimSpace(s.Hash)
+		if id == "" {
+			continue
+		}
+		out = append(out, model.Track{
+			ID:       id,
+			Source:   sourceName,
+			Name:     strings.TrimSpace(s.SongName),
+			Artist:   strings.TrimSpace(s.SingerName),
+			Album:    strings.TrimSpace(s.AlbumName),
+			Duration: seconds(s.Duration.String()),
+			Cover:    p.coverURL(string(s.AlbumID)),
+		})
+	}
+	return out, resp.Data.Total, nil
+}
+
+// Playlist 不支持：酷狗的歌单接口需要额外参数与登录态，这里明确报错，
+// 让 hub 回落到主音源（电台只用主音源）。
+func (p *Provider) Playlist(_ context.Context, _ string) (model.Playlist, []model.Track, error) {
+	return model.Playlist{}, nil, fmt.Errorf("酷狗音源暂不支持歌单")
+}
+
+// UserPlaylists 同上。
+func (p *Provider) UserPlaylists(_ context.Context, _ string) ([]model.Playlist, error) {
+	return nil, fmt.Errorf("酷狗音源暂不支持用户歌单")
+}
+
+type playInfo struct {
+	ErrCode    int         `json:"errcode"`
+	Error      string      `json:"error"`
+	URL        string      `json:"url"`
+	BitRate    int         `json:"bitRate"`
+	ExtName    string      `json:"extName"`
+	SongName   string      `json:"songName"`
+	SingerName string      `json:"singerName"`
+	AlbumName  string      `json:"albumName"`
+	AlbumID    flexID      `json:"albumid"`
+	AlbumImg   string      `json:"album_img"`
+	Img        string      `json:"img"`
+	TimeLength json.Number `json:"timeLength"` // 秒
+	FileSize   json.Number `json:"fileSize"`
+}
+
+// Resolve 取播放地址。hash 即 Track.ID。
+func (p *Provider) Resolve(ctx context.Context, t *model.Track) error {
+	if t == nil {
+		return fmt.Errorf("曲目为空")
+	}
+	hash := strings.TrimSpace(t.ID)
+	if hash == "" {
+		return fmt.Errorf("酷狗曲目缺少 hash")
+	}
+	info, err := p.playInfo(ctx, hash)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(info.URL) == "" {
+		return fmt.Errorf("酷狗没有返回播放地址（可能需要会员）")
+	}
+	t.URL = strings.Replace(info.URL, "http://", "https://", 1)
+	if t.Duration <= 0 {
+		t.Duration = seconds(info.TimeLength.String())
+	}
+	if t.Name == "" {
+		t.Name = strings.TrimSpace(info.SongName)
+	}
+	if t.Artist == "" {
+		t.Artist = strings.TrimSpace(info.SingerName)
+	}
+	if t.Album == "" {
+		t.Album = strings.TrimSpace(info.AlbumName)
+	}
+	if t.Cover == "" {
+		t.Cover = firstNonEmpty(strings.TrimSpace(info.AlbumImg), strings.TrimSpace(info.Img), p.coverURL(string(info.AlbumID)))
+	}
+	return nil
+}
+
+// TrackDetail 补齐单曲元数据（点歌时兜底时长/封面）。
+func (p *Provider) TrackDetail(ctx context.Context, id string) (model.Track, error) {
+	info, err := p.playInfo(ctx, strings.TrimSpace(id))
+	if err != nil {
+		return model.Track{}, err
+	}
+	t := model.Track{
+		ID:       strings.TrimSpace(id),
+		Source:   sourceName,
+		Name:     strings.TrimSpace(info.SongName),
+		Artist:   strings.TrimSpace(info.SingerName),
+		Album:    strings.TrimSpace(info.AlbumName),
+		Duration: seconds(info.TimeLength.String()),
+		Cover:    firstNonEmpty(strings.TrimSpace(info.AlbumImg), strings.TrimSpace(info.Img), p.coverURL(string(info.AlbumID))),
+	}
+	if t.Name == "" && t.Duration == 0 {
+		return model.Track{}, fmt.Errorf("酷狗查不到这个 hash")
+	}
+	return t, nil
+}
+
+type lyricSearchResp struct {
+	Status     int `json:"status"`
+	Candidates []struct {
+		ID        flexID `json:"id"`
+		AccessKey string `json:"accesskey"`
+		Duration  int    `json:"duration"`
+		Song      string `json:"song"`
+		Singer    string `json:"singer"`
+	} `json:"candidates"`
+}
+
+type lyricDownloadResp struct {
+	Status  int    `json:"status"`
+	Content string `json:"content"`
+}
+
+// Lyric 取 LRC 歌词：先按 hash 找候选，再下载第一条并按 base64 解码。
+// 任何一步失败都返回空歌词 + error，调用方会忽略（歌词不能影响播放）。
+func (p *Provider) Lyric(ctx context.Context, id string) (string, error) {
+	hash := strings.TrimSpace(id)
+	if hash == "" {
+		return "", fmt.Errorf("酷狗曲目缺少 hash")
+	}
+	u := fmt.Sprintf("%s/search?ver=1&man=yes&client=mobi&keyword=&duration=&hash=%s", p.lyricBase, url.QueryEscape(hash))
+	var cands lyricSearchResp
+	if err := p.getJSON(ctx, u, &cands); err != nil {
+		return "", err
+	}
+	if len(cands.Candidates) == 0 {
+		return "", fmt.Errorf("酷狗没有该曲目的歌词")
+	}
+	c := cands.Candidates[0]
+	if strings.TrimSpace(c.AccessKey) == "" || strings.TrimSpace(string(c.ID)) == "" {
+		return "", fmt.Errorf("酷狗歌词候选缺少 id/accesskey")
+	}
+	dl := fmt.Sprintf("%s/download?ver=1&client=pc&id=%s&accesskey=%s&fmt=lrc&charset=utf8",
+		p.lyricCdn, url.QueryEscape(string(c.ID)), url.QueryEscape(c.AccessKey))
+	var resp lyricDownloadResp
+	if err := p.getJSON(ctx, dl, &resp); err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(resp.Content) == "" {
+		return "", fmt.Errorf("酷狗歌词内容为空")
+	}
+	raw, err := base64.StdEncoding.DecodeString(resp.Content)
+	if err != nil {
+		return "", fmt.Errorf("酷狗歌词解码失败: %w", err)
+	}
+	lrc := strings.TrimPrefix(string(raw), "\ufeff")
+	return strings.TrimSpace(lrc), nil
+}
+
+func (p *Provider) playInfo(ctx context.Context, hash string) (playInfo, error) {
+	if hash == "" {
+		return playInfo{}, fmt.Errorf("酷狗曲目缺少 hash")
+	}
+	u := fmt.Sprintf("%s/app/i/getSongInfo.php?cmd=playInfo&hash=%s", p.playBase, url.QueryEscape(hash))
+	var info playInfo
+	if err := p.getJSON(ctx, u, &info); err != nil {
+		return playInfo{}, err
+	}
+	if info.ErrCode != 0 {
+		return playInfo{}, fmt.Errorf("酷狗取址失败 errcode=%d %s", info.ErrCode, info.Error)
+	}
+	return info, nil
+}
+
+func (p *Provider) getJSON(ctx context.Context, rawURL string, out any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("User-Agent", userAgent)
+	req.Header.Set("Accept", "application/json")
+	resp, err := p.client.Do(req)
+	if err != nil {
+		return fmt.Errorf("请求酷狗失败: %w", err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes))
+	if err != nil {
+		return fmt.Errorf("读取酷狗响应失败: %w", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("酷狗 HTTP %d", resp.StatusCode)
+	}
+	if err := json.Unmarshal(body, out); err != nil {
+		return fmt.Errorf("解析酷狗响应失败: %w", err)
+	}
+	return nil
+}
+
+func (p *Provider) coverURL(albumID string) string {
+	albumID = strings.TrimSpace(albumID)
+	if albumID == "" || albumID == "0" {
+		return ""
+	}
+	return p.coverBase + albumID + ".jpg"
+}
+
+// seconds 把可能带小数的秒数转成 int。
+func seconds(raw string) int {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 0
+	}
+	if f, err := strconv.ParseFloat(raw, 64); err == nil {
+		return int(f)
+	}
+	return 0
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
