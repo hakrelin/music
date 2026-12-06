@@ -183,8 +183,9 @@ const picked = ref<Set<string>>(new Set());
 const paidCount = computed(() => currentTracks.value.filter((t) => t.fee === 4).length);
 
 function feeLabel(fee: number): string {
+  // 网易云/酷狗的 fee 语义：1 会员曲、4 购买专辑、8 低音质可听（会员才给高码率）
   if (fee === 4) return '付费';
-  if (fee === 8) return '低音质';
+  if (fee === 8) return '128k';
   return 'VIP';
 }
 
@@ -368,7 +369,7 @@ function loadRadio(id: string) {
             >
           </div>
           <span v-if="t.source === 'bili'" class="tag bili-tag tiny">B站音频</span>
-          <span v-if="t.fee > 0" class="tag tiny" :class="t.fee === 4 ? 'pay' : 'gold'">{{
+          <span v-if="t.fee > 0" class="tag tiny" :class="t.fee === 4 ? 'pay' : t.fee === 8 ? 'muted' : 'gold'">{{
             feeLabel(t.fee)
           }}</span>
           <button class="add" type="button" :disabled="pending.has(t.id)" @click="pick(t)">
@@ -511,7 +512,7 @@ function loadRadio(id: string) {
               <span class="t-name">{{ t.name }}</span>
               <span class="t-sub">{{ t.artist }}</span>
             </div>
-            <span v-if="t.fee > 0" class="tag tiny" :class="t.fee === 4 ? 'pay' : 'gold'">{{
+            <span v-if="t.fee > 0" class="tag tiny" :class="t.fee === 4 ? 'pay' : t.fee === 8 ? 'muted' : 'gold'">{{
               feeLabel(t.fee)
             }}</span>
             <button

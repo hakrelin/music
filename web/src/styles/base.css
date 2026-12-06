@@ -207,6 +207,11 @@ input[type='range'] {
   background: var(--vermilion-soft);
   color: var(--vermilion);
 }
+/* 只能听 128k 的曲目（fee=8），中性色，避免和 VIP 混淆 */
+.tag.muted {
+  background: #ececec;
+  color: #6b6b6b;
+}
 .tag.vermilion {
   background: var(--vermilion-soft);
   color: var(--vermilion);
