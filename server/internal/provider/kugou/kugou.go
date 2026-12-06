@@ -1,4 +1,4 @@
-// Package kugou 是酷狗音乐音源（source = "kg"）。
+﻿// Package kugou 是酷狗音乐音源（source = "kg"）。
 //
 // 用的是酷狗移动端那套公开接口，不需要登录：
 //
@@ -15,7 +15,6 @@ package kugou
 import (
 	"context"
 	"crypto/md5"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -422,37 +421,12 @@ type lyricDownloadResp struct {
 // Lyric 取 LRC 歌词：先按 hash 找候选，再下载第一条并按 base64 解码。
 // 任何一步失败都返回空歌词 + error，调用方会忽略（歌词不能影响播放）。
 func (p *Provider) Lyric(ctx context.Context, id string) (string, error) {
-	hash := strings.TrimSpace(id)
-	if hash == "" {
-		return "", fmt.Errorf("酷狗曲目缺少 hash")
-	}
-	u := fmt.Sprintf("%s/search?ver=1&man=yes&client=mobi&keyword=&duration=&hash=%s", p.lyricBase, url.QueryEscape(hash))
-	var cands lyricSearchResp
-	if err := p.getJSON(ctx, u, &cands); err != nil {
-		return "", err
-	}
-	if len(cands.Candidates) == 0 {
-		return "", fmt.Errorf("酷狗没有该曲目的歌词")
-	}
-	c := cands.Candidates[0]
-	if strings.TrimSpace(c.AccessKey) == "" || strings.TrimSpace(string(c.ID)) == "" {
-		return "", fmt.Errorf("酷狗歌词候选缺少 id/accesskey")
-	}
-	dl := fmt.Sprintf("%s/download?ver=1&client=pc&id=%s&accesskey=%s&fmt=lrc&charset=utf8",
-		p.lyricCdn, url.QueryEscape(string(c.ID)), url.QueryEscape(c.AccessKey))
-	var resp lyricDownloadResp
-	if err := p.getJSON(ctx, dl, &resp); err != nil {
-		return "", err
-	}
-	if strings.TrimSpace(resp.Content) == "" {
-		return "", fmt.Errorf("酷狗歌词内容为空")
-	}
-	raw, err := base64.StdEncoding.DecodeString(resp.Content)
+	// 统一走 LyricFull：KRC 优先（能带翻译），拿不到再退回 LRC。
+	res, err := p.LyricFull(ctx, id)
 	if err != nil {
-		return "", fmt.Errorf("酷狗歌词解码失败: %w", err)
+		return "", err
 	}
-	lrc := strings.TrimPrefix(string(raw), "\ufeff")
-	return strings.TrimSpace(lrc), nil
+	return res.Lrc, nil
 }
 
 // trackerResolve 用 tracker 接口按 hash 取指定品质的地址。
