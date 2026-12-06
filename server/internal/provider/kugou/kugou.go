@@ -252,15 +252,10 @@ func (p *Provider) coverFromTemplate(tpl string) string {
 	return tpl
 }
 
-// Playlist 不支持：酷狗的歌单接口需要额外参数与登录态，这里明确报错，
-// 让 hub 回落到主音源（电台只用主音源）。
-func (p *Provider) Playlist(_ context.Context, _ string) (model.Playlist, []model.Track, error) {
-	return model.Playlist{}, nil, fmt.Errorf("酷狗音源暂不支持歌单")
-}
-
-// UserPlaylists 同上。
+// UserPlaylists 不支持：酷狗的用户歌单接口现在匿名拿不到（搜索用户接口也不返回结果），
+// 明确报错让前端提示，而不是静默返回空列表。
 func (p *Provider) UserPlaylists(_ context.Context, _ string) ([]model.Playlist, error) {
-	return nil, fmt.Errorf("酷狗音源暂不支持用户歌单")
+	return nil, fmt.Errorf("酷狗音源暂不支持按用户查歌单，可用歌单 ID 或链接导入")
 }
 
 type playInfo struct {

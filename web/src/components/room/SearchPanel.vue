@@ -103,7 +103,7 @@ async function openUser(u: MusicUser) {
   plLoading.value = true;
   selectedUser.value = u;
   try {
-    plList.value = await room.userPlaylists(u.id);
+    plList.value = await room.userPlaylists(u.id, activeSource.value);
     plPage.value = 1;
   } catch (e) {
     ui.error(e instanceof Error ? e.message : '用户歌单加载失败');
@@ -192,16 +192,16 @@ async function searchPlaylists(reset = true) {
   currentTracks.value = [];
   try {
     if (plMode.value === 'user') {
-      const res = await room.searchUsers(q, userPage.value);
+      const res = await room.searchUsers(q, userPage.value, activeSource.value);
       users.value = res.users;
       userTotal.value = res.total;
       plSearched.value = true;
     } else if (plMode.value === 'id') {
-      const one = await room.getPlaylist(q);
+      const one = await room.getPlaylist(q, activeSource.value);
       current.value = one.playlist;
       currentTracks.value = one.tracks;
     } else {
-      const res = await room.searchPlaylists(q, plSearchPage.value, PL_PAGE);
+      const res = await room.searchPlaylists(q, plSearchPage.value, PL_PAGE, activeSource.value);
       plList.value = res.playlists;
       plSearchTotal.value = res.total || res.playlists.length;
       plPage.value = 1;
@@ -219,7 +219,7 @@ async function openPlaylist(p: Playlist) {
   currentTracks.value = [];
   loadingTracks.value = true;
   try {
-    const one = await room.getPlaylist(p.id);
+    const one = await room.getPlaylist(p.id, activeSource.value);
     current.value = one.playlist;
     currentTracks.value = one.tracks;
     trackPage.value = 1;

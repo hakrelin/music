@@ -352,7 +352,12 @@ export const useRoomStore = defineStore('room', {
         total: Number(r.total || 0),
       };
     },
-    async searchPlaylists(q: string, page = 1, size = 10): Promise<PlaylistSearchResult> {
+    async searchPlaylists(
+      q: string,
+      page = 1,
+      size = 10,
+      source = '',
+    ): Promise<PlaylistSearchResult> {
       if (this.mock) {
         return { playlists: mockPlaylists, total: mockPlaylists.length };
       }
@@ -361,23 +366,31 @@ export const useRoomStore = defineStore('room', {
         q,
         page,
         size,
+        ...(source ? { source } : {}),
       });
       return {
         playlists: (r.playlists as Playlist[]) || [],
         total: Number(r.total || 0),
       };
     },
-    async getPlaylist(id: string): Promise<{ playlist: Playlist; tracks: Track[] }> {
+    async getPlaylist(
+      id: string,
+      source = '',
+    ): Promise<{ playlist: Playlist; tracks: Track[] }> {
       if (this.mock) {
         return { playlist: mockPlaylists[0], tracks: mockTracks };
       }
-      const r = await this.socket!.request({ t: 'playlist.get', id }, 20000);
+      const r = await this.socket!.request({ t: 'playlist.get', id, ...(source ? { source } : {}) }, 20000);
       return {
         playlist: r.playlist as Playlist,
         tracks: (r.tracks as Track[]) || [],
       };
     },
-    async searchUsers(q: string, page = 1): Promise<{ users: MusicUser[]; total: number }> {
+    async searchUsers(
+      q: string,
+      page = 1,
+      source = '',
+    ): Promise<{ users: MusicUser[]; total: number }> {
       if (this.mock)
         return {
           users: [{ id: 'demo-user', nick: '演示听众', avatar: '' }],
@@ -388,15 +401,19 @@ export const useRoomStore = defineStore('room', {
         q,
         page,
         size: 10,
+        ...(source ? { source } : {}),
       });
       return {
         users: (r.users as MusicUser[]) || [],
         total: Number(r.total || 0),
       };
     },
-    async userPlaylists(uid: string): Promise<Playlist[]> {
+    async userPlaylists(uid: string, source = ''): Promise<Playlist[]> {
       if (this.mock) return mockPlaylists;
-      const r = await this.socket!.request({ t: 'user.playlists', uid }, 15000);
+      const r = await this.socket!.request(
+        { t: 'user.playlists', uid, ...(source ? { source } : {}) },
+        15000,
+      );
       return (r.playlists as Playlist[]) || [];
     },
     async auth(role: 'root' | 'admin', password: string) {
