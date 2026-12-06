@@ -373,6 +373,15 @@ export const useRoomStore = defineStore('room', {
         total: Number(r.total || 0),
       };
     },
+    /** 预检单曲能否播放（导入歌单批量加入前筛掉放不了的）。 */
+    async checkTrack(id: string, source = ''): Promise<{ ok: boolean; reason: string }> {
+      if (this.mock) return { ok: true, reason: '' };
+      const r = await this.socket!.request(
+        { t: 'track.check', id, ...(source ? { source } : {}) },
+        15000,
+      );
+      return { ok: Boolean(r.ok), reason: String(r.reason || '') };
+    },
     async getPlaylist(
       id: string,
       source = '',

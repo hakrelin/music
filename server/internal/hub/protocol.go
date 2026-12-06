@@ -182,3 +182,11 @@ type inMsg struct {
 	FailedURL string `json:"failedUrl"`
 	Lower     bool   `json:"lower"`
 }
+
+// trackCheckOut 是「点歌前预检」的返回：ok=false 时 reason 说明原因。
+type trackCheckOut struct {
+	T      string `json:"t"`
+	Req    string `json:"req"`
+	OK     bool   `json:"ok"`
+	Reason string `json:"reason,omitempty"`
+}

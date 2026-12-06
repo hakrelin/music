@@ -52,6 +52,8 @@ func (c *Client) handle(m *inMsg) {
 	case "user.search":
 		c.handleUserSearch(m)
 
+	case "track.check":
+		c.handleTrackCheck(m)
 	case "user.playlists":
 		c.handleUserPlaylists(m)
 
@@ -321,6 +323,22 @@ func (c *Client) handleUserPlaylists(m *inMsg) {
 		playlists = []model.Playlist{}
 	}
 	c.sendJSON(userPlaylistsOut{T: "user.playlists", Req: m.Req, Playlists: playlists})
+}
+
+// handleTrackCheck 预检单曲能否取到播放地址（导入歌单批量加入前用）。
+func (c *Client) handleTrackCheck(m *inMsg) {
+	source, ok := c.sourceOf(m.Source)
+	if !ok {
+		c.sendErrorCode("bad_source", "未知音乐源", m.Req)
+		return
+	}
+	id := strings.TrimSpace(m.ID)
+	if id == "" {
+		c.sendErrorCode("bad_request", "曲目 ID 不能为空", m.Req)
+		return
+	}
+	okPlay, reason := c.hub.checkTrack(context.Background(), source, id)
+	c.sendJSON(trackCheckOut{T: "track.check", Req: m.Req, OK: okPlay, Reason: reason})
 }
 
 // writeHTTPError 输出 docs §3 约定的错误 JSON。

@@ -179,6 +179,9 @@ const loadingTracks = ref(false);
 const picked = ref<Set<string>>(new Set());
 
 /** 付费标记文案：1 会员曲，4 付费专辑，8 低音质可播。 */
+/** 当前歌单里付费专辑（fee=4）的曲目数。 */
+const paidCount = computed(() => currentTracks.value.filter((t) => t.fee === 4).length);
+
 function feeLabel(fee: number): string {
   if (fee === 4) return '付费';
   if (fee === 8) return '低音质';
@@ -240,17 +243,31 @@ async function openPlaylist(p: Playlist) {
 const batchPicking = ref(false);
 async function pickAll() {
   if (batchPicking.value) return;
-  const rest = currentTracks.value.filter((t) => !picked.value.has(t.id)).slice(0, 20);
-  if (!rest.length) return ui.warn('没有可以加入的曲目');
+  const candidates = currentTracks.value.filter((t) => !picked.value.has(t.id));
+  // 付费专辑（fee=4）即使登录也放不出来，批量导入时直接跳过
+  const paidSkipped = candidates.filter((t) => t.fee === 4).length;
+  const rest = candidates.filter((t) => t.fee !== 4).slice(0, 20);
+  if (!rest.length) return ui.warn('没有可以加入的曲目（付费专辑已跳过）');
   batchPicking.value = true;
   let count = 0;
+  let unplayable = 0;
   try {
     for (const t of rest) {
+      // 先预检：拿不到播放地址的直接跳过，避免往队列里塞放不了的歌
+      const check = await room.checkTrack(t.id, t.source || activeSource.value);
+      if (!check.ok) {
+        unplayable++;
+        picked.value.add(t.id);
+        continue;
+      }
       await room.pick(t);
       picked.value.add(t.id);
       count++;
     }
-    ui.ok(`已加入 ${count} 首`);
+    const skipped: string[] = [];
+    if (paidSkipped > 0) skipped.push(`${paidSkipped} 首付费专辑`);
+    if (unplayable > 0) skipped.push(`${unplayable} 首无法播放`);
+    ui.ok(skipped.length ? `已加入 ${count} 首，跳过 ${skipped.join('、')}` : `已加入 ${count} 首`);
   } catch (e) {
     ui.error(`已加入 ${count} 首；${e instanceof Error ? e.message : '点歌失败'}`);
   } finally {
@@ -510,7 +527,12 @@ function loadRadio(id: string) {
         <ul v-if="trackPages > 1" class="pager pl-pager">
           <li>
             <button type="button" :disabled="trackPage <= 1" @click="trackTurn(-1)">上一页</button>
-            <span>{{ trackPage }} / {{ trackPages }}（共 {{ currentTracks.length }} 首）</span>
+            <span
+              >{{ trackPage }} / {{ trackPages }}（共 {{ currentTracks.length }} 首<template
+                v-if="paidCount > 0"
+                >，其中付费 {{ paidCount }} 首</template
+              >）</span
+            >
             <button type="button" :disabled="trackPage >= trackPages" @click="trackTurn(1)">下一页</button>            <input
               v-model="trackJump"
               class="pl-jump"

@@ -19,13 +19,18 @@ const (
 	feePaid  = 4
 )
 
-// feeOf 按酷狗字段推断标记。payType 3 表示数字专辑；privilege>0 表示有会员/付费限制；
-// price>0 表示这张专辑要单独买。
-func feeOf(payType, privilege, price int) int {
+// feeOf 按酷狗字段推断标记。
+//
+// 只信 PayType / Price：酷狗对免费曲目也会给 privilege=10（例如精选集里的东方同人），
+// 拿 privilege 判 VIP 会把整张免费歌单标成会员曲，所以这里刻意不用它。
+//
+//	payType 0 免费；1/2 会员专享；3 数字专辑（要单独买）
+//	price > 0 同样按付费专辑处理
+func feeOf(payType, _ int, price int) int {
 	switch {
 	case payType == 3 || price > 0:
 		return feePaid
-	case privilege > 0 || payType == 1 || payType == 2:
+	case payType == 1 || payType == 2:
 		return feeVip
 	default:
 		return feeFree

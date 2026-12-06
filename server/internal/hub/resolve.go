@@ -266,6 +266,25 @@ func (h *Hub) fillLyric(ctx context.Context, t *model.Track) {
 	t.Lyric = lrc
 }
 
+// checkTrack 预检单曲能否取到播放地址（不写入缓存、不动队列）。
+// 用于「导入歌单」批量加入前筛掉放不了的曲目。
+func (h *Hub) checkTrack(ctx context.Context, source, id string) (bool, string) {
+	p, ok := h.reg.For(source)
+	if !ok {
+		return false, "未知音乐源"
+	}
+	track := model.Track{ID: id, Source: source}
+	callCtx, cancel := context.WithTimeout(ctx, providerTimeout)
+	defer cancel()
+	if err := p.Resolve(callCtx, &track); err != nil {
+		return false, err.Error()
+	}
+	if strings.TrimSpace(track.URL) == "" {
+		return false, "没有可用的播放地址"
+	}
+	return true, ""
+}
+
 // playlistTracks 拉取一个歌单的曲目（电台补歌用）。
 func (h *Hub) playlistTracks(ctx context.Context, source, playlistID string) (model.Playlist, []model.Track, error) {
 	p, ok := h.reg.For(source)

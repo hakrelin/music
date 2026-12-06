@@ -359,3 +359,15 @@ GET https://gateway.kugou.com/v5/url
 - 无 token 返回 `illegal key`（`error_code=35104`）；
 - provider 的 `Resolve` 现在顺序为：登录态 `/v5/url`（按 `kugou.quality`，默认 320，再降 320→128）→ tracker 320k → `getSongInfo` 128k。
 - 配置项：`kugou.quality`（`128`/`320`/`flac`）或环境变量 `MUSIC_KUGOU_QUALITY`。
+
+### 导入歌单的付费标记与预检（2026-12-06）
+
+- 曲目统一带 `fee`：`0` 免费 / `1` 会员曲 / `4` 付费专辑。酷狗侧按 `PayType`、`Price` 判定，
+  **不用 `Privilege`**——酷狗对免费曲也常给 `privilege=10`（精选集里的东方同人即如此），
+  用它判 VIP 会把整张免费歌单标成会员曲。
+- 前端：搜索结果、歌单曲目列表、播放队列都会显示「VIP」（金色）与「付费」（朱红）标记；
+  歌单分页行会显示「其中付费 N 首」。
+- 「前 20 首加入队列」改为：先跳过 `fee=4` 的付费专辑，再逐首走新 WS 消息 `track.check`
+  预检能否取到地址，失败直接跳过，最后提示「已加入 X 首，跳过 Y 首付费专辑、Z 首无法播放」。
+- 新增 WS 消息：`{t:"track.check", req, id, source}` → `{t:"track.check", req, ok, reason}`；
+  服务端只做一次 resolve（不写缓存、不动队列），由 `hub.checkTrack` 实现。

@@ -7,9 +7,9 @@ func TestFeeOf(t *testing.T) {
 	cases := []struct {
 		pay, priv, price, want int
 	}{
-		{0, 0, 0, feeFree},      // 普通免费曲
-		{0, 10, 0, feeVip},      // 演员：privilege=10，会员曲
-		{1, 8, 0, feeVip},       // 会员专享
+		{0, 0, 0, feeFree},    // 普通免费曲
+		{0, 10, 0, feeFree},   // 免费曲也常带 privilege=10，不能算 VIP
+		{1, 8, 0, feeVip},     // 会员专享
 		{2, 0, 0, feeVip},
 		{3, 8, 0, feePaid},      // 付费数字专辑
 		{0, 0, 2000, feePaid},   // 有价格
