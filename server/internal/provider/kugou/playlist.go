@@ -63,6 +63,11 @@ type specialSongResp struct {
 }
 
 // SearchPlaylists 关键词搜歌单。
+//
+// 注意：酷狗搜索结果里混着「精选集」(collection)，它们的 specialid 是 0，
+// 真正标识在 gid（collection_3_xxx）里，而且匿名接口拿不到曲目
+// （/api/v3/plist/song 返回 Access Deny）。所以这里把它们过滤掉，
+// 多要一些条目保证返回数量。
 func (p *Provider) SearchPlaylists(ctx context.Context, q string, page, size int) ([]model.Playlist, int, error) {
 	q = strings.TrimSpace(q)
 	if q == "" {
@@ -74,16 +79,23 @@ func (p *Provider) SearchPlaylists(ctx context.Context, q string, page, size int
 	if size <= 0 || size > 50 {
 		size = 20
 	}
+	// 过滤精选集后仍要凑够 size 条，所以放大抓取量（酷狗单页上限 50）。
+	fetchSize := size * 3
+	if fetchSize > 50 {
+		fetchSize = 50
+	}
 	u := fmt.Sprintf("%s%s?keyword=%s&page=%d&pagesize=%d&version=%s",
-		p.mobileBase, specialSearchPath, url.QueryEscape(q), page, size, specialVersion)
+		p.mobileBase, specialSearchPath, url.QueryEscape(q), page, fetchSize, specialVersion)
 	var resp specialSearchResp
 	if err := p.getJSON(ctx, u, &resp); err != nil {
 		return nil, 0, err
 	}
 	out := make([]model.Playlist, 0, len(resp.Data.Info))
+	skipped := 0
 	for _, it := range resp.Data.Info {
 		id := strings.TrimSpace(string(it.SpecialID))
-		if id == "" {
+		if id == "" || id == "0" {
+			skipped++
 			continue
 		}
 		out = append(out, model.Playlist{
@@ -93,14 +105,25 @@ func (p *Provider) SearchPlaylists(ctx context.Context, q string, page, size int
 			Creator: strings.TrimSpace(it.Nickname),
 			Count:   seconds(string(it.SongCount)),
 		})
+		if len(out) >= size {
+			break
+		}
 	}
-	return out, resp.Data.Total, nil
+	total := resp.Data.Total - skipped
+	if total < len(out) {
+		total = len(out)
+	}
+	return out, total, nil
 }
 
 // Playlist 取歌单详情。id 可以是纯数字 specialid，也可以直接贴歌单链接。
 func (p *Provider) Playlist(ctx context.Context, id string) (model.Playlist, []model.Track, error) {
-	specialID := parseSpecialID(id)
-	if specialID == "" {
+	raw := strings.TrimSpace(id)
+	if strings.Contains(raw, "collection_") {
+		return model.Playlist{}, nil, fmt.Errorf("这是酷狗精选集（collection），匿名接口取不到曲目，请换一个普通歌单")
+	}
+	specialID := parseSpecialID(raw)
+	if specialID == "" || specialID == "0" {
 		return model.Playlist{}, nil, fmt.Errorf("酷狗歌单 ID 不合法：%s", id)
 	}
 	var tracks []model.Track
