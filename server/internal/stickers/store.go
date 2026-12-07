@@ -67,6 +67,10 @@ type Item struct {
 	// Builtin 标记编译进二进制的内置表情：前端不提供删除按钮，
 	// 服务端也允许它们被重新播种回来。
 	Builtin bool `json:"builtin,omitempty"`
+
+	// Token 是「上传者凭证」：导入时生成、只返回给上传方，用于免管理员删除自己的图。
+	// json:"-" 保证它不会出现在列表接口里。
+	Token string `json:"-"`
 }
 
 // URL 返回表情包对外可访问的路径（前端直接当 <img src>）。
@@ -77,8 +81,9 @@ type Store struct {
 	dir      string
 	maxItems int
 
-	mu    sync.RWMutex
-	items []Item
+	mu     sync.RWMutex
+	items  []Item
+	owners map[string]string
 	// skipped 记录内置表情导入时被跳过的条目（类型不支持/超大等），仅用于日志诊断。
 	skipped []string
 }
@@ -86,6 +91,8 @@ type Store struct {
 type indexPayload struct {
 	Version int    `json:"version"`
 	Items   []Item `json:"items"`
+	// Owners 记录 id → 上传凭证，用于「上传者可以删自己传的表情」。
+	Owners map[string]string `json:"owners,omitempty"`
 }
 
 // New 打开（必要时创建）目录并加载索引。
@@ -97,7 +104,7 @@ func New(dir string) (*Store, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, fmt.Errorf("stickers: 创建目录失败: %w", err)
 	}
-	s := &Store{dir: dir, maxItems: DefaultMaxItems}
+	s := &Store{dir: dir, maxItems: DefaultMaxItems, owners: map[string]string{}}
 	s.load()
 	return s, nil
 }
@@ -208,6 +215,15 @@ func (s *Store) add(id, name string, data []byte, builtin bool) (Item, error) {
 		Created: time.Now().Unix(),
 		Builtin: builtin,
 	}
+	if !builtin {
+		if tok, err := newToken(); err == nil {
+			item.Token = tok
+			if s.owners == nil {
+				s.owners = map[string]string{}
+			}
+			s.owners[item.ID] = tok
+		}
+	}
 	s.items = append(s.items, item)
 	sortItems(s.items)
 	if err := s.saveLocked(); err != nil {
@@ -258,6 +274,7 @@ func (s *Store) Delete(id string) error {
 		return ErrBuiltin
 	}
 	s.items = append(s.items[:idx:idx], s.items[idx+1:]...)
+	delete(s.owners, removed.ID)
 	if err := s.saveLocked(); err != nil {
 		return err
 	}
@@ -284,11 +301,18 @@ func (s *Store) load() {
 		}
 	}
 	s.items = valid
+	if len(payload.Owners) > 0 {
+		for id, tok := range payload.Owners {
+			if len(tok) >= 16 {
+				s.owners[id] = tok
+			}
+		}
+	}
 	sortItems(s.items)
 }
 
 func (s *Store) saveLocked() error {
-	payload := indexPayload{Version: 1, Items: s.items}
+	payload := indexPayload{Version: 2, Items: s.items, Owners: s.owners}
 	if payload.Items == nil {
 		payload.Items = []Item{}
 	}
@@ -346,4 +370,44 @@ func cleanName(name, fallback string) string {
 		name = string(r[:maxNameRunes])
 	}
 	return name
+}
+
+// ErrForbidden 表示没有删除权限（凭证不匹配）。
+var ErrForbidden = errors.New("没有权限删除这张表情")
+
+// DeleteWithToken 供普通用户删除自己上传的表情：凭证匹配才允许。
+func (s *Store) DeleteWithToken(id, token string) error {
+	if !idPattern.MatchString(id) {
+		return ErrNotFound
+	}
+	token = strings.TrimSpace(token)
+	if token == "" {
+		return ErrForbidden
+	}
+	s.mu.RLock()
+	owner := s.owners[id]
+	found := false
+	for _, it := range s.items {
+		if it.ID == id {
+			found = true
+			break
+		}
+	}
+	s.mu.RUnlock()
+	if !found {
+		return ErrNotFound
+	}
+	if owner == "" || owner != token {
+		return ErrForbidden
+	}
+	return s.Delete(id)
+}
+
+// newToken 生成上传凭证（32 位十六进制）。
+func newToken() (string, error) {
+	buf := make([]byte, 16)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(buf), nil
 }

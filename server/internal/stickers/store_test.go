@@ -1,6 +1,7 @@
 package stickers
 
 import (
+	"encoding/json"
 	"encoding/base64"
 	"errors"
 	"strings"
@@ -187,5 +188,45 @@ func TestNameCleaningAndLimit(t *testing.T) {	s := newTestStore(t)
 	}
 	if item2.Name == "" {
 		t.Fatal("空名字没有兜底")
+	}
+}
+
+// 上传者凭证：导入时生成 token，凭 token 可删；错的 token 拒绝。
+func TestDeleteWithToken(t *testing.T) {
+	s := newTestStore(t)
+	item, err := s.Add("a.png", pngBytes(t))
+	if err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	if item.Token == "" {
+		t.Fatal("上传后应当返回 token")
+	}
+	if err := s.DeleteWithToken(item.ID, "deadbeef"); err == nil {
+		t.Fatal("错误 token 应当被拒绝")
+	}
+	if _, ok := s.Get(item.ID); !ok {
+		t.Fatal("拒绝时不应该删掉")
+	}
+	if err := s.DeleteWithToken(item.ID, item.Token); err != nil {
+		t.Fatalf("正确 token 应当能删: %v", err)
+	}
+	if _, ok := s.Get(item.ID); ok {
+		t.Fatal("删除后还在")
+	}
+}
+
+// token 不能出现在列表 JSON 里（否则谁都能删别人的图）。
+func TestTokenNotExposedInJSON(t *testing.T) {
+	s := newTestStore(t)
+	item, err := s.Add("a.png", pngBytes(t))
+	if err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	blob, err := json.Marshal(item)
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+	if strings.Contains(string(blob), item.Token) {
+		t.Fatalf("token 泄露到 JSON 里: %s", blob)
 	}
 }

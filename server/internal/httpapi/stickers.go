@@ -118,21 +118,46 @@ func (s *Server) handleStickerUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.log.Info("表情包已导入", "id", item.ID, "name", item.Name, "size", item.Size, "mime", item.MIME)
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "item": item, "url": item.URL()})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":    true,
+		"item":  item,
+		"url":   item.URL(),
+		"token": item.Token, // 上传凭证：客户端凭它可以删掉自己传的这张
+	})
 }
 
-// handleStickerDelete 删除表情包，仅管理员（rootPassword 会话）可用——
-// 避免任何人把别人导入的表情清空。
+// handleStickerDelete 删除表情包。
+//
+// 两种身份都放行：
+//   - 上传者本人（导入时拿到的 token，用 ?token= 传）；
+//   - 管理员（后台会话），便于收拾别人乱传的图。
+//
+// 内置表情一律不可删。
 func (s *Server) handleStickerDelete(w http.ResponseWriter, r *http.Request) {
 	if s.stickers == nil {
 		writeError(w, http.StatusServiceUnavailable, "disabled", "表情包功能未启用")
 		return
 	}
 	id := strings.TrimSpace(r.PathValue("id"))
-	if err := s.stickers.Delete(id); err != nil {
+	token := strings.TrimSpace(r.URL.Query().Get("token"))
+
+	var err error
+	switch {
+	case token != "":
+		err = s.stickers.DeleteWithToken(id, token)
+	case s.isAdminAuthed(r):
+		err = s.stickers.Delete(id)
+	default:
+		writeError(w, http.StatusUnauthorized, "unauthorized", "只能删除自己上传的表情（或登录后台）")
+		return
+	}
+	if err != nil {
 		switch {
 		case errors.Is(err, stickers.ErrNotFound):
 			writeError(w, http.StatusNotFound, "not_found", err.Error())
+			return
+		case errors.Is(err, stickers.ErrForbidden):
+			writeError(w, http.StatusForbidden, "forbidden", err.Error())
 			return
 		case errors.Is(err, stickers.ErrBuiltin):
 			writeError(w, http.StatusConflict, "builtin", err.Error())

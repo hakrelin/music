@@ -149,7 +149,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/stickers", s.handleStickerList)
 	mux.HandleFunc("GET /api/stickers/{id}", s.handleStickerFile)
 	mux.HandleFunc("POST /api/stickers", s.handleStickerUpload)
-	mux.HandleFunc("DELETE /api/stickers/{id}", s.requireAdmin(s.handleStickerDelete))
+	// 删除：上传者用自己的 token，管理员用后台会话，鉴权在 handler 里分流
+	mux.HandleFunc("DELETE /api/stickers/{id}", s.handleStickerDelete)
 
 	// 管理后台接口（root 口令登录 + Cookie 认证）。
 	s.registerAdminRoutes(mux)

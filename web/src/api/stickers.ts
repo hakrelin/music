@@ -18,6 +18,49 @@ interface StickerUploadResponse {
   ok: boolean;
   item: Sticker;
   url: string;
+  /** 上传凭证：凭它可以删掉自己传的这张（服务端只认 token 或管理员会话） */
+  token?: string;
+}
+
+const TOKEN_KEY = 'tea-kompeito-sticker-tokens';
+
+/** 读取本地保存的上传凭证表（id → token）。 */
+function readTokens(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(TOKEN_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, string>;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveToken(id: string, token: string) {
+  if (!id || !token) return;
+  const tokens = readTokens();
+  tokens[id] = token;
+  try {
+    localStorage.setItem(TOKEN_KEY, JSON.stringify(tokens));
+  } catch {
+    /* 隐私模式下写不进去就算了，只是少一个删除入口 */
+  }
+}
+
+/** 本机是否保存了这张表情的删除凭证。 */
+export function hasStickerToken(id: string): boolean {
+  return Boolean(readTokens()[id]);
+}
+
+function forgetToken(id: string) {
+  const tokens = readTokens();
+  if (!(id in tokens)) return;
+  delete tokens[id];
+  try {
+    localStorage.setItem(TOKEN_KEY, JSON.stringify(tokens));
+  } catch {
+    /* 忽略 */
+  }
 }
 
 /** 表情包对外地址（服务端内容寻址，可长缓存）。 */
@@ -54,14 +97,20 @@ export async function uploadSticker(file: File): Promise<Sticker> {
     throw new Error(message);
   }
   const data = (await resp.json()) as StickerUploadResponse;
+  if (data.token) saveToken(data.item.id, data.token);
   return data.item;
 }
 
 export async function deleteSticker(id: string): Promise<void> {
-  const resp = await fetch(`/api/stickers/${id}`, { method: 'DELETE', credentials: 'same-origin' });
+  const token = readTokens()[id];
+  const query = token ? `?token=${encodeURIComponent(token)}` : '';
+  const resp = await fetch(`/api/stickers/${id}${query}`, {
+    method: 'DELETE',
+    credentials: 'same-origin',
+  });
   if (!resp.ok) {
     const text = await resp.text().catch(() => '');
-    let message = '删除失败（需要管理员身份）';
+    let message = '删除失败（只能删自己上传的表情）';
     try {
       const parsed = JSON.parse(text) as { error?: { message?: string } };
       if (parsed.error?.message) message = parsed.error.message;
@@ -70,4 +119,5 @@ export async function deleteSticker(id: string): Promise<void> {
     }
     throw new Error(message);
   }
+  forgetToken(id);
 }

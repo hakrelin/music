@@ -9,11 +9,20 @@
  */
 import { onMounted, ref } from 'vue';
 import Icon from '@/components/Icon.vue';
-import { deleteSticker, listStickers, stickerUrl, uploadSticker, type Sticker } from '@/api/stickers';
+import {
+  deleteSticker,
+  hasStickerToken,
+  listStickers,
+  stickerUrl,
+  uploadSticker,
+  type Sticker,
+} from '@/api/stickers';
 import { useUiStore } from '@/stores/ui';
+import { useRoomStore } from '@/stores/room';
 
 const emit = defineEmits<{ pick: [id: string]; close: [] }>();
 const ui = useUiStore();
+const room = useRoomStore();
 const items = ref<Sticker[]>([]);
 const loading = ref(false);
 const uploading = ref(false);
@@ -54,6 +63,12 @@ async function onFiles(ev: Event) {
     ui.ok(`已导入 ${ok} 张表情`);
     await load();
   }
+}
+
+/** 只有「自己传的」（本机有 token）或房间管理员才显示删除按钮。 */
+function canDelete(item: Sticker): boolean {
+  if (item.builtin) return false;
+  return hasStickerToken(item.id) || room.isAdmin;
 }
 
 async function remove(item: Sticker, ev: Event) {
@@ -116,10 +131,10 @@ defineExpose({ load });
           decoding="async"
         />
         <span
-          v-if="!it.builtin"
+          v-if="canDelete(it)"
           class="del"
           role="button"
-          aria-label="删除（需要管理员）"
+          :aria-label="hasStickerToken(it.id) ? '删除这张表情' : '删除（只能删自己上传的）'"
           @click="remove(it, $event)"
         >
           <Icon name="close" :size="10" />

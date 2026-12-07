@@ -1,9 +1,12 @@
 <script setup lang="ts">
-import { nextTick, onMounted, ref, watch } from 'vue';
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import Icon from '@/components/Icon.vue';
 import StickerPicker from '@/components/room/StickerPicker.vue';
+import { uploadSticker } from '@/api/stickers';
+import { useUiStore } from '@/stores/ui';
 import { useRoomStore } from '@/stores/room';
 const room = useRoomStore();
+const ui = useUiStore();
 const draft = ref('');
 const box = ref<HTMLElement | null>(null);
 const unread = ref(false);
@@ -12,6 +15,31 @@ const stickerRef = ref<InstanceType<typeof StickerPicker> | null>(null);
 /** 输入框上方留出的高度：表情面板贴着它展开，避免盖住输入框 */
 const stickerBottom = ref(96);
 const composerRef = ref<HTMLElement | null>(null);
+/** 直接发图片：选本地图片 → 上传 → 当作图片消息发出去（面板同时收起） */
+const imageInput = ref<HTMLInputElement | null>(null);
+const uploadingImage = ref(false);
+function pickImage() {
+  if (!room.joined || uploadingImage.value) return;
+  imageInput.value?.click();
+}
+async function onImageChosen(ev: Event) {
+  const input = ev.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = '';
+  if (!file) return;
+  uploadingImage.value = true;
+  try {
+    const item = await uploadSticker(file);
+    room.chatSendSticker(item.id);
+    showStickers.value = false;
+    void nextTick(bottom);
+  } catch (e) {
+    ui.error(e instanceof Error ? e.message : '发送图片失败');
+  } finally {
+    uploadingImage.value = false;
+  }
+}
+
 function toggleStickers() {
   if (!showStickers.value) {
     // 面板底部 = 输入框高度 + 容器内边距(14) + 间隙(12)，保证不压住输入框
@@ -28,7 +56,19 @@ function bottom() {
 }
 function sendSticker(id: string) {
   room.chatSendSticker(id);
+  showStickers.value = false; // 发完就收起，别挡着聊天框
   void nextTick(bottom);
+}
+
+// 点面板以外的地方收起表情面板
+function onDocPointerDown(ev: MouseEvent | TouchEvent) {
+  if (!showStickers.value) return;
+  const target = ev.target as HTMLElement | null;
+  if (!target) return;
+  if (target.closest('.sticker-pop') || target.closest('.sticker-btn') || target.closest('.image-btn')) {
+    return;
+  }
+  showStickers.value = false;
 }
 watch(
   () => room.chat.length,
@@ -40,7 +80,13 @@ watch(
     else unread.value = true;
   },
 );
-onMounted(() => nextTick(bottom));
+onMounted(() => {
+  void nextTick(bottom);
+  document.addEventListener('pointerdown', onDocPointerDown, true);
+});
+onBeforeUnmount(() => {
+  document.removeEventListener('pointerdown', onDocPointerDown, true);
+});
 function send() {
   if (!draft.value.trim()) return;
   room.chatSend(draft.value);
@@ -124,6 +170,22 @@ function color(name: string) {
         >
           <Icon name="smile" :size="15" />
         </button>
+        <button
+          class="image-btn"
+          type="button"
+          :disabled="!room.joined || uploadingImage"
+          :aria-label="uploadingImage ? '图片发送中' : '发送图片'"
+          @click="pickImage"
+        >
+          <Icon name="image" :size="15" />
+        </button>
+        <input
+          ref="imageInput"
+          class="hidden-file"
+          type="file"
+          accept="image/png,image/jpeg,image/gif,image/webp"
+          @change="onImageChosen"
+        />
         <span class="hint-text">Enter 发送 · Shift + Enter 换行</span
         ><button :disabled="!room.joined || !draft.trim()" aria-label="发送消息">
           <Icon name="arrow" :size="16" />
@@ -305,11 +367,19 @@ header .online-dot {
   flex: 1;
   text-align: center;
 }
-/* 表情包按钮：和发送按钮同一尺寸，但用浅色区分主次动作 */
-.composer-bottom .sticker-btn {
+/* 表情包 / 图片按钮：和发送按钮同一尺寸，但用浅色区分主次动作 */
+.composer-bottom .sticker-btn,
+.composer-bottom .image-btn {
   background: #eef1ea;
   color: #4d5648;
   width: 28px;
+}
+.composer-bottom .image-btn:disabled {
+  opacity: 0.55;
+}
+/* 隐藏的本地文件选择器 */
+.hidden-file {
+  display: none;
 }
 .composer-bottom .sticker-btn[aria-expanded='true'] {
   background: #dfeacd;
