@@ -29,7 +29,7 @@ async function onImageChosen(ev: Event) {
   if (!file) return;
   uploadingImage.value = true;
   try {
-    const item = await uploadSticker(file);
+    const item = await uploadSticker(file, { temp: true });
     room.chatSendSticker(item.id);
     showStickers.value = false;
     void nextTick(bottom);

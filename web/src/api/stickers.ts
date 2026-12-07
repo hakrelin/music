@@ -78,8 +78,10 @@ export async function listStickers(): Promise<Sticker[]> {
  * 导入表情包：直接把 File 当请求体发（服务端嗅探真实类型并限制 2MB）。
  * 不用 FormData，省一层封装，也让进度/错误更直观。
  */
-export async function uploadSticker(file: File): Promise<Sticker> {
-  const resp = await fetch(`/api/stickers?name=${encodeURIComponent(file.name)}`, {
+export async function uploadSticker(file: File, opts: { temp?: boolean } = {}): Promise<Sticker> {
+  const query = new URLSearchParams({ name: file.name });
+  if (opts.temp) query.set('temp', '1');
+  const resp = await fetch(`/api/stickers?${query.toString()}`, {
     method: 'POST',
     headers: { 'Content-Type': file.type || 'application/octet-stream' },
     body: file,

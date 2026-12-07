@@ -52,7 +52,7 @@ func (s *Store) SeedBuiltin() (int, error) {
 			continue
 		}
 		display := fmt.Sprintf("%s%02d", builtinPrefix, idx+1)
-		if _, err := s.add(id, display, data, true); err != nil {
+		if _, err := s.add(id, display, data, true, false); err != nil {
 			// 单张失败不阻断其它：内置图里偶尔混进超大 GIF 也不该让服务起不来。
 			s.logSkip(name, err)
 			continue

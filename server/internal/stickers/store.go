@@ -68,6 +68,9 @@ type Item struct {
 	// 服务端也允许它们被重新播种回来。
 	Builtin bool `json:"builtin,omitempty"`
 
+	// Temp 标记「聊天里直接发的图」：只用于消息展示，不进表情面板。
+	Temp bool `json:"temp,omitempty"`
+
 	// Token 是「上传者凭证」：导入时生成、只返回给上传方，用于免管理员删除自己的图。
 	// json:"-" 保证它不会出现在列表接口里。
 	Token string `json:"-"`
@@ -116,8 +119,13 @@ func (s *Store) Dir() string { return s.dir }
 func (s *Store) List() []Item {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	out := make([]Item, len(s.items))
-	copy(out, s.items)
+	out := make([]Item, 0, len(s.items))
+	for _, it := range s.items {
+		if it.Temp {
+			continue // 聊天图片不进表情面板
+		}
+		out = append(out, it)
+	}
 	return out
 }
 
@@ -155,11 +163,16 @@ func (s *Store) Open(id string) (Item, *os.File, error) {
 
 // Add 导入一张表情包。data 为原始字节，MIME 由内容嗅探决定，ID 随机生成。
 func (s *Store) Add(name string, data []byte) (Item, error) {
-	return s.add("", name, data, false)
+	return s.add("", name, data, false, false)
+}
+
+// AddTemp 存一张「聊天里直接发的图」：不出现在表情面板，按时间自动清理。
+func (s *Store) AddTemp(name string, data []byte) (Item, error) {
+	return s.add("", name, data, false, true)
 }
 
 // add 是导入的实际实现。id 为空时随机生成；内置表情传内容哈希，保证幂等。
-func (s *Store) add(id, name string, data []byte, builtin bool) (Item, error) {
+func (s *Store) add(id, name string, data []byte, builtin, temp bool) (Item, error) {
 	if len(data) == 0 {
 		return Item{}, errors.New("文件是空的")
 	}
@@ -214,6 +227,7 @@ func (s *Store) add(id, name string, data []byte, builtin bool) (Item, error) {
 		Size:    int64(len(data)),
 		Created: time.Now().Unix(),
 		Builtin: builtin,
+		Temp:    temp,
 	}
 	if !builtin {
 		if tok, err := newToken(); err == nil {
@@ -410,4 +424,39 @@ func newToken() (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(buf), nil
+}
+
+// CleanupTemp 清理过期的聊天图片（默认只留 7 天），返回删除数量。
+// 聊天消息里的图片地址会随之失效，这是有意为之：图床不是长期存储。
+func (s *Store) CleanupTemp(maxAge time.Duration) int {
+	if maxAge <= 0 {
+		maxAge = 7 * 24 * time.Hour
+	}
+	cutoff := time.Now().Add(-maxAge).Unix()
+	s.mu.Lock()
+	kept := make([]Item, 0, len(s.items))
+	var expired []Item
+	for _, it := range s.items {
+		if it.Temp && it.Created < cutoff {
+			expired = append(expired, it)
+			continue
+		}
+		kept = append(kept, it)
+	}
+	if len(expired) == 0 {
+		s.mu.Unlock()
+		return 0
+	}
+	s.items = kept
+	for _, it := range expired {
+		delete(s.owners, it.ID)
+	}
+	_ = s.saveLocked()
+	s.mu.Unlock()
+	for _, it := range expired {
+		if ext := extByMIME[it.MIME]; ext != "" {
+			_ = os.Remove(filepath.Join(s.dir, it.ID+ext))
+		}
+	}
+	return len(expired)
 }

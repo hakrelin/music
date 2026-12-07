@@ -101,7 +101,14 @@ func (s *Server) handleStickerUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	item, err := s.stickers.Add(name, data)
+	// ?temp=1 表示「聊天里直接发的图片」：不进表情面板，7 天后自动清理
+	isTemp := r.URL.Query().Get("temp") == "1" || strings.EqualFold(r.URL.Query().Get("temp"), "true")
+	var item stickers.Item
+	if isTemp {
+		item, err = s.stickers.AddTemp(name, data)
+	} else {
+		item, err = s.stickers.Add(name, data)
+	}
 	switch {
 	case errors.Is(err, stickers.ErrTooLarge):
 		writeError(w, http.StatusRequestEntityTooLarge, "too_large", err.Error())
@@ -117,7 +124,12 @@ func (s *Server) handleStickerUpload(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal", "保存表情包失败")
 		return
 	}
-	s.log.Info("表情包已导入", "id", item.ID, "name", item.Name, "size", item.Size, "mime", item.MIME)
+	if isTemp {
+		if n := s.stickers.CleanupTemp(7 * 24 * time.Hour); n > 0 {
+			s.log.Info("清理过期聊天图片", "count", n)
+		}
+	}
+	s.log.Info("表情包已导入", "id", item.ID, "name", item.Name, "size", item.Size, "mime", item.MIME, "temp", isTemp)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":    true,
 		"item":  item,
