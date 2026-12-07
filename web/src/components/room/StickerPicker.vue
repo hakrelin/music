@@ -75,7 +75,9 @@ async function remove(item: Sticker, ev: Event) {
   ev.stopPropagation();
   if (!confirm(`删除表情「${item.name}」？`)) return;
   try {
-    await deleteSticker(item.id);
+    // 本机有上传凭证就走 HTTP（不依赖房间身份）；否则走房间管理员删除
+    if (hasStickerToken(item.id)) await deleteSticker(item.id);
+    else await room.deleteStickerAsAdmin(item.id);
     items.value = items.value.filter((it) => it.id !== item.id);
   } catch (e) {
     ui.error(e instanceof Error ? e.message : '删除失败');

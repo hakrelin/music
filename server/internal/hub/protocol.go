@@ -190,3 +190,10 @@ type trackCheckOut struct {
 	OK     bool   `json:"ok"`
 	Reason string `json:"reason,omitempty"`
 }
+
+// stickerDeleteOut 是「房间管理员删表情」的返回。
+type stickerDeleteOut struct {
+	T   string `json:"t"`
+	Req string `json:"req"`
+	OK  bool   `json:"ok"`
+}

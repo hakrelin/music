@@ -52,6 +52,8 @@ func (c *Client) handle(m *inMsg) {
 	case "user.search":
 		c.handleUserSearch(m)
 
+	case "sticker.delete":
+		c.handleStickerDelete(m)
 	case "track.check":
 		c.handleTrackCheck(m)
 	case "user.playlists":
@@ -323,6 +325,28 @@ func (c *Client) handleUserPlaylists(m *inMsg) {
 		playlists = []model.Playlist{}
 	}
 	c.sendJSON(userPlaylistsOut{T: "user.playlists", Req: m.Req, Playlists: playlists})
+}
+
+// handleStickerDelete 让房间管理员删掉别人乱传的表情（内置表情不可删）。
+func (c *Client) handleStickerDelete(m *inMsg) {
+	if !c.isAdmin() {
+		c.sendErrorCode("forbidden", "只有房主 / 管理员可以删除表情", m.Req)
+		return
+	}
+	if c.hub.stickerDelete == nil {
+		c.sendErrorCode("disabled", "表情库未启用", m.Req)
+		return
+	}
+	id := strings.TrimSpace(m.ID)
+	if id == "" {
+		c.sendErrorCode("bad_request", "缺少表情 ID", m.Req)
+		return
+	}
+	if err := c.hub.stickerDelete(id); err != nil {
+		c.sendErrorCode("delete_failed", err.Error(), m.Req)
+		return
+	}
+	c.sendJSON(stickerDeleteOut{T: "sticker.delete", Req: m.Req, OK: true})
 }
 
 // handleTrackCheck 预检单曲能否取到播放地址（导入歌单批量加入前用）。

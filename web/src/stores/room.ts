@@ -373,6 +373,10 @@ export const useRoomStore = defineStore('room', {
         total: Number(r.total || 0),
       };
     },
+    /** 房间管理员删除表情（内置表情不可删，服务端会拒绝）。 */
+    async deleteStickerAsAdmin(id: string): Promise<void> {
+      await this.socket!.request({ t: 'sticker.delete', id }, 15000);
+    },
     /** 预检单曲能否播放（导入歌单批量加入前筛掉放不了的）。 */
     async checkTrack(id: string, source = ''): Promise<{ ok: boolean; reason: string }> {
       if (this.mock) return { ok: true, reason: '' };

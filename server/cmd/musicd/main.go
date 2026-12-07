@@ -129,7 +129,10 @@ func run() error {
 			logger.Warn("部分内置表情被跳过", "count", len(skipped), "first", skipped[0])
 		}
 	}
-	var stickerURL func(string) (string, bool)
+	var (
+		stickerURL    func(string) (string, bool)
+		stickerDelete func(string) error
+	)
 	if stickerStore != nil {
 		stickerURL = func(id string) (string, bool) {
 			item, ok := stickerStore.Get(id)
@@ -138,6 +141,7 @@ func run() error {
 			}
 			return item.URL(), true
 		}
+		stickerDelete = func(id string) error { return stickerStore.Delete(id) }
 	}
 
 	// 2) 房间 hub
@@ -161,6 +165,7 @@ func run() error {
 		OnTrackPlayed:   onPlayed,
 		FallbackURL:     fallbackURL,
 		StickerURL:      stickerURL,
+		StickerDelete:   stickerDelete,
 	})
 	h.StartBuiltinRooms()
 

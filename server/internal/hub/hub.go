@@ -72,6 +72,10 @@ type Options struct {
 	// StickerURL 是可选回调：把表情包 ID 解析成可访问的图片 URL。
 	// 为 nil 时聊天只支持纯文字（老部署不配表情库也能正常跑）。
 	StickerURL func(id string) (string, bool)
+
+	// StickerDelete 是可选回调：删除一张表情包（房间管理员用来收拾乱传的图）。
+	// 返回 error 由 HTTP 层实现映射（内置表情、找不到等）。
+	StickerDelete func(id string) error
 }
 
 // Hub 管理所有房间。
@@ -101,7 +105,8 @@ type Hub struct {
 
 	fallbackURL func(source, id string) (string, bool)
 
-	stickerURL func(id string) (string, bool)
+	stickerURL    func(id string) (string, bool)
+	stickerDelete func(id string) error
 
 	closed bool
 }
@@ -141,6 +146,7 @@ func New(opts Options) *Hub {
 		onPlayed:      opts.OnTrackPlayed,
 		fallbackURL:   opts.FallbackURL,
 		stickerURL:    opts.StickerURL,
+	stickerDelete: opts.StickerDelete,
 	}
 	h.presets = buildPresets(h.radioRooms, h.primary)
 	return h
