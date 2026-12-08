@@ -141,6 +141,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/ws", s.hub.ServeWS)
 
 	// 音频回退 / 对象存储缓存 / B 站纯音频透传代理。
+	mux.HandleFunc("POST /api/playback/report", s.handlePlaybackReport)
 	mux.HandleFunc("GET /api/stream/{id}", s.handleStream)
 	mux.HandleFunc("HEAD /api/stream/{id}", s.handleStream)
 	mux.HandleFunc("GET /api/cache/stats", s.handleCacheStats)

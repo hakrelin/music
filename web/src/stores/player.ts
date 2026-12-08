@@ -135,6 +135,43 @@ export const usePlayerStore = defineStore('player', {
       )
         this.recover();
     },
+    /** 把播放失败上报给服务端（只记日志，用于排查「没声音」这类问题）。 */
+    reportError(kind: string, detail: Record<string, unknown> = {}) {
+      const track = this.track;
+      const src = audio?.currentSrc || audio?.getAttribute('src') || '';
+      let host = '';
+      try {
+        host = src ? new URL(src).host : '';
+      } catch {
+        host = '';
+      }
+      const payload = {
+        kind,
+        code: audio?.error?.code ?? 0,
+        message: audio?.error?.message ?? '',
+        srcHost: host,
+        srcHead: src.slice(0, 120),
+        trackId: track?.id || '',
+        source: track?.source || '',
+        name: track?.name || '',
+        retries: this._retries,
+        blocked: this.blocked,
+        at: Date.now(),
+        ...detail,
+      };
+      try {
+        void fetch('/api/playback/report', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+          keepalive: true,
+          credentials: 'same-origin',
+        });
+      } catch {
+        /* 上报失败不影响播放 */
+      }
+    },
+
     bindMedia(el: HTMLAudioElement) {
       const on = (name: string, handler: () => void) =>
         el.addEventListener(name, () => {
@@ -173,6 +210,7 @@ export const usePlayerStore = defineStore('player', {
         this.updateSystemState();
       });
       on('error', () => {
+        this.reportError('media-error');
         if (wantsPlayback) this.recover();
       });
       on('waiting', () => {
@@ -274,6 +312,7 @@ export const usePlayerStore = defineStore('player', {
       if (this._retries >= 3) {
         this.failed = true;
         this.loading = false;
+        this.reportError('retries-exhausted');
         return;
       }
       this._retries++;
@@ -421,6 +460,7 @@ export const usePlayerStore = defineStore('player', {
         if (name === 'NotAllowedError') {
           this.blocked = true;
           this.loading = false;
+          this.reportError('autoplay-blocked');
         } else this.recover();
       }
     },

@@ -55,7 +55,14 @@ const progress = computed(() =>
     </div>
     <div class="playback">
       <div class="playback-buttons">
-        <span class="sync-label"
+        <button
+          v-if="player.blocked"
+          class="sync-label blocked"
+          type="button"
+          title="浏览器拦截了自动播放，点这里开始"
+          @click="player.play()"
+          ><i class="online-dot" />点击继续播放</button
+        ><span v-else class="sync-label"
           ><i class="online-dot" />{{
             player.loading ? '缓冲中' : player.playing ? '同步收听中' : '本地已暂停'
           }}</span
@@ -207,6 +214,15 @@ const progress = computed(() =>
 }
 .play-button:hover {
   background: var(--green-2);
+}
+.sync-label.blocked {
+  background: var(--gold-soft, #f6ead0);
+  color: #906720;
+  cursor: pointer;
+  border: 0;
+  font: inherit;
+  padding: 2px 8px;
+  border-radius: 6px;
 }
 .sync-label {
   display: flex;
