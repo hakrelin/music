@@ -13,10 +13,10 @@ import {
   deleteSticker,
   hasStickerToken,
   listStickers,
-  stickerUrl,
   uploadSticker,
   type Sticker,
 } from '@/api/stickers';
+import { pruneStickers, vSticker } from './stickerCache';
 import { useUiStore } from '@/stores/ui';
 import { useRoomStore } from '@/stores/room';
 
@@ -32,6 +32,7 @@ async function load() {
   loading.value = true;
   try {
     items.value = await listStickers();
+    void pruneStickers(items.value).catch(() => {});
   } catch (e) {
     ui.error(e instanceof Error ? e.message : '表情包加载失败');
   } finally {
@@ -79,6 +80,7 @@ async function remove(item: Sticker, ev: Event) {
     if (hasStickerToken(item.id)) await deleteSticker(item.id);
     else await room.deleteStickerAsAdmin(item.id);
     items.value = items.value.filter((it) => it.id !== item.id);
+    void pruneStickers(items.value).catch(() => {});
   } catch (e) {
     ui.error(e instanceof Error ? e.message : '删除失败');
   }
@@ -118,20 +120,14 @@ defineExpose({ load });
     </p>
     <div v-else class="grid">
       <button
-        v-for="(it, i) in items"
+        v-for="it in items"
         :key="it.id"
         class="cell"
         type="button"
         :title="it.name"
         @click="emit('pick', it.id)"
       >
-        <!-- 前两行立即加载，后面的懒加载：表情包单个几百 KB，全部 eager 会拖慢手机流量 -->
-        <img
-          :src="stickerUrl(it.id)"
-          :alt="it.name"
-          :loading="i < 8 ? 'eager' : 'lazy'"
-          decoding="async"
-        />
+        <img v-sticker="it.id" :alt="it.name" decoding="async" />
         <span
           v-if="canDelete(it)"
           class="del"
@@ -150,10 +146,12 @@ defineExpose({ load });
 .sticker-pop {
   position: absolute;
   right: 12px;
-  bottom: 78px;
+  bottom: var(--sticker-bottom);
   /* 比之前宽一点、高一点：62px 的格子看不清表情细节 */
   width: 344px;
-  max-height: min(420px, 56vh);
+  /* 聊天区会裁剪溢出内容，扣掉输入框和顶部间距后只让表情列表滚动。 */
+  --picker-limit: min(420px, 56vh);
+  max-height: min(var(--picker-limit), 100% - var(--sticker-bottom) - 4px);
   display: flex;
   flex-direction: column;
   background: var(--card, #fff);
@@ -164,6 +162,7 @@ defineExpose({ load });
   z-index: 30;
 }
 .pop-head {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -204,6 +203,7 @@ defineExpose({ load });
   padding: 10px 4px;
 }
 .grid {
+  min-height: 0;
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   /* 固定行高而不是 aspect-ratio：老浏览器/WebView 里 aspect-ratio + 百分比高度会失效，
@@ -252,10 +252,9 @@ defineExpose({ load });
 @media (max-width: 900px) {
   /* 手机上贴着输入框上方展开，宽度跟着屏幕走，别挡住发送按钮 */
   .sticker-pop {
-    width: min(320px, calc(100vw - 16px));
+    width: min(320px, calc(100% - 16px));
     right: 8px;
-    bottom: 64px;
-    max-height: min(360px, 46vh);
+    --picker-limit: min(360px, 46vh);
     padding: 8px;
   }
   .grid {

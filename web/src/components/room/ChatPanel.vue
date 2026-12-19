@@ -195,7 +195,7 @@ function color(name: string) {
     <StickerPicker
       v-if="showStickers"
       ref="stickerRef"
-      :style="{ bottom: stickerBottom + 'px' }"
+      :style="{ '--sticker-bottom': stickerBottom + 'px' }"
       @pick="sendSticker"
       @close="showStickers = false"
     />

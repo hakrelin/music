@@ -118,6 +118,54 @@ test('两个独立客户端同步歌曲、聊天和投票切歌', async ({ page,
   await expect(other.locator('.song-info h1')).toHaveText(nextName);
   await otherContext.close();
 });
+test.describe('手机表情包', () => {
+  test.use({ hasTouch: true, viewport: { width: 360, height: 622 } });
+  test('首排完整显示并能触摸发送', async ({ page, request }) => {
+    await joined(page, await create(request));
+    await page.getByRole('button', { name: '聊天', exact: true }).tap();
+    await page.locator('.sticker-btn').tap();
+    const first = page.locator('.sticker-pop .cell').first();
+    await expect(first).toBeVisible();
+    for (const [width, height] of [[360, 622], [320, 568], [390, 844], [360, 622]]) {
+      await page.setViewportSize({ width, height });
+      const panel = await page.locator('.chat-panel').boundingBox();
+      const pop = await page.locator('.sticker-pop').boundingBox();
+      expect(pop.y).toBeGreaterThanOrEqual(panel.y);
+      expect(pop.x).toBeGreaterThanOrEqual(panel.x);
+      await expect(first).toBeInViewport({ ratio: 1 });
+    }
+    await expect(first.locator('img')).toHaveAttribute('src', /^blob:/);
+    await first.locator('img').evaluate(img => img.decode());
+    await first.tap();
+    await expect(page.locator('.chat-image.sticker')).toHaveAttribute('src', /^\/api\/stickers\//);
+  });
+
+  test('刷新后复用本地表情，未滚动时不加载整库', async ({ page, request }) => {
+    const id = await create(request);
+    const downloads = [];
+    page.on('request', req => {
+      if (req.url().includes('/api/stickers/')) downloads.push(req.url());
+    });
+    for (let pass = 0; pass < 2; pass++) {
+      await joined(page, id);
+      await page.getByRole('button', { name: '聊天', exact: true }).tap();
+      await page.locator('.sticker-btn').tap();
+      const cells = page.locator('.sticker-pop .cell img');
+      await expect(cells.first()).toHaveAttribute('src', /^blob:/);
+      await expect(cells.last()).not.toHaveAttribute('src', /.+/);
+      await cells.first().evaluate(img => img.decode());
+      if (pass === 0) {
+        expect(downloads.length).toBeGreaterThan(0);
+        expect(downloads.length).toBeLessThan(await cells.count());
+        await expect.poll(() => page.locator('.cell img[src]').count()).toBe(downloads.length);
+        downloads.length = 0;
+      } else {
+        expect(downloads).toEqual([]);
+      }
+    }
+  });
+});
+
 test('手机切换面板时持续播放，320/390/768 像素下不横向溢出', async ({ page, request }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await observeAudio(page);

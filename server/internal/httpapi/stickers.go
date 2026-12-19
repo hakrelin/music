@@ -1,7 +1,11 @@
 package httpapi
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -15,16 +19,21 @@ import (
 //
 // 公开可读：表情包要在聊天面板里展示，房间里任何人都得看到缩略图，
 // 但它只是静态图片，不含任何服务端状态，所以不要求鉴权。
-func (s *Server) handleStickerList(w http.ResponseWriter, _ *http.Request) {
-	if s.stickers == nil {
-		writeJSON(w, http.StatusOK, map[string]any{"items": []stickers.Item{}})
+func (s *Server) handleStickerList(w http.ResponseWriter, r *http.Request) {
+	items := []stickers.Item{}
+	if s.stickers != nil {
+		items = s.stickers.List()
+	}
+	data, err := json.Marshal(map[string]any{"items": items})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "encode_failed", "表情列表生成失败")
 		return
 	}
-	items := s.stickers.List()
-	if items == nil {
-		items = []stickers.Item{}
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+	// 每次打开都校验版本，列表未变时只返回 304。
+	w.Header().Set("Cache-Control", "private, no-cache")
+	w.Header().Set("ETag", fmt.Sprintf(`"%x"`, sha256.Sum256(data)))
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	http.ServeContent(w, r, "stickers.json", time.Time{}, bytes.NewReader(data))
 }
 
 // handleStickerFile 直接吐出表情包字节。

@@ -44,6 +44,14 @@ func TestStickerHTTPRoundTrip(t *testing.T) {
 	}
 
 	// 2) 上传裸图片字节（前端用 File 当 body 的那条路径）
+	tag := rec.Header().Get("ETag")
+	check := httptest.NewRequest("GET", "/api/stickers", nil)
+	check.Header.Set("If-None-Match", tag)
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, check)
+	if tag == "" || rec.Code != http.StatusNotModified || rec.Body.Len() != 0 {
+		t.Fatalf("列表未变时应返回 304，得到 %d", rec.Code)
+	}
 	rec = httptest.NewRecorder()
 	req := httptest.NewRequest("POST", "/api/stickers?name=doge.png", strings.NewReader(string(png)))
 	req.Header.Set("Content-Type", "image/png")
@@ -52,6 +60,11 @@ func TestStickerHTTPRoundTrip(t *testing.T) {
 		t.Fatalf("上传 = %d %s", rec.Code, rec.Body.String())
 	}
 	items := store.List()
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, check)
+	if rec.Code != http.StatusOK || rec.Header().Get("ETag") == tag {
+		t.Fatalf("上传后列表未更新: %d", rec.Code)
+	}
 	if len(items) != 1 {
 		t.Fatalf("上传后条数 = %d", len(items))
 	}
