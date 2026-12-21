@@ -825,6 +825,70 @@ test('搜索面板支持切换哔哩哔哩音源，默认要求登录态提示�
   await expect(page.locator('.toast.error').last()).toContainText('B站默认使用登录态');
 });
 
+test('酷狗账号栏支持检测、取消扫码和扫码后更新账号', async ({ page }) => {
+  let loggedIn = false;
+  await page.route('**/api/admin/kugou/status', route => route.fulfill({ json: {
+    enabled: true, loggedIn, quality: '320', userId: loggedIn ? '12345678' : '', mid: '123456789012',
+  } }));
+  await page.route('**/api/admin/kugou/qr/create', route => route.fulfill({ json: {
+    key: 'test', qrSvgDataUrl: 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg"/>',
+  } }));
+  await page.route('**/api/admin/kugou/qr/poll', route => {
+    loggedIn = true;
+    return route.fulfill({ json: { status: 4, saved: true, userId: '12345678', nickname: '测试听众' } });
+  });
+  await page.goto('/admin');
+  await page.getByLabel('管理员口令', { exact: true }).fill('test-room-owner');
+  await page.getByRole('button', { name: '登录管理后台' }).click();
+  const card = page.getByRole('region', { name: '酷狗登录态' });
+  const scan = card.getByRole('button', { name: '扫码登录酷狗' });
+  await expect(card.locator('.tag')).toHaveText('未登录');
+  await scan.click();
+  await card.getByRole('button', { name: '取消扫码' }).click();
+  await expect(card.getByAltText('酷狗登录二维码')).toHaveCount(0);
+  await scan.click();
+  await expect(card.locator('.acct-info')).toContainText('测试听众');
+  await expect(card.locator('.tag')).toHaveText('已登录');
+  await card.locator('.status-row').getByRole('button', { name: '检测登录态' }).click();
+  await expect(card.locator('.acct-info')).toContainText('UID 12345678');
+  for (const width of [1440, 390, 320]) {
+    await page.setViewportSize({ width, height: 850 });
+    const bounds = await card.boundingBox();
+    expect(bounds.x + bounds.width).toBeLessThanOrEqual(width);
+    expect(await card.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  }
+});
+
+test('网易云续期默认关闭，手动开启后显示结果并允许关闭', async ({ page }) => {
+  await page.route('**/api/admin/config', async route => {
+    const response = await route.fetch();
+    const json = await response.json();
+    json.netease.configured = true;
+    await route.fulfill({ response, json });
+  });
+  let enabled = false;
+  await page.route('**/api/admin/netease/renewal', route => {
+    const request = route.request();
+    if (request.method() === 'POST') enabled = request.postDataJSON().enabled;
+    return route.fulfill({ json: {
+      enabled, blocked: false, renewedAt: 0,
+      status: request.method() === 'POST' ? { running: enabled } :
+        { running: false, failed: true, message: '登录已失效，请重新扫码或更新 Cookie' },
+    } });
+  });
+  await page.goto('/admin');
+  await page.getByLabel('管理员口令', { exact: true }).fill('test-room-owner');
+  await page.getByRole('button', { name: '登录管理后台' }).click();
+  const toggle = page.getByRole('checkbox', { name: /自动续期网易云登录/ });
+  await expect(toggle).not.toBeChecked();
+  await toggle.click();
+  await expect(toggle).toBeChecked();
+  await expect(page.getByText(/登录已失效，请重新扫码/)).toBeVisible({ timeout: 9000 });
+  await toggle.click();
+  await expect(toggle).not.toBeChecked();
+  expect(enabled).toBe(false);
+});
+
 test('管理员后台支持口令认证、B站/网易云配置与自定义 Key 持久化', async ({ page }) => {
   await page.goto('/');
   await page.getByRole('link', { name: '管理后台', exact: true }).click();

@@ -35,7 +35,9 @@ type AuthSecrets struct {
 
 // NeteaseSecrets 管理网易云显式 Cookie。
 type NeteaseSecrets struct {
-	Cookie *string `json:"cookie,omitempty"`
+	Cookie    *string `json:"cookie,omitempty"`
+	AutoRenew bool    `json:"autoRenew,omitempty"`
+	RenewedAt int64   `json:"renewedAt,omitempty"`
 }
 
 // BilibiliSecrets 管理 B 站开关、登录态策略与显式 Cookie。
@@ -57,6 +59,7 @@ type KugouSecrets struct {
 func (s Secrets) Clone() Secrets {
 	cp := Secrets{
 		Version:     s.Version,
+		Netease:     s.Netease,
 		Auth:        s.Auth,
 		DeletedKeys: append([]string(nil), s.DeletedKeys...),
 	}

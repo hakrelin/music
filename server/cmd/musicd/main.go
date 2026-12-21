@@ -199,6 +199,7 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("监听 %s: %w", cfg.HTTPAddr, err)
 	}
+	go api.RunNeteaseRenewal(ctx)
 	logger.Info("musicd 已启动",
 		"addr", ln.Addr().String(),
 		"provider", primary,

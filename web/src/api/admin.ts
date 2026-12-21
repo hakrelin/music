@@ -102,6 +102,11 @@ export const adminApi = {
     }),
 
   neteaseStatus: () => adminFetch<NeteaseAccountStatus>('/netease/status'),
+  neteaseRenewal: (enabled?: boolean) =>
+    adminFetch<AdminConfigSnapshot['netease']['renewal']>(
+      '/netease/renewal',
+      enabled === undefined ? {} : { method: 'POST', body: JSON.stringify({ enabled }) },
+    ),
   neteaseQRCreate: (signal: AbortSignal) =>
     adminFetch<QRCreateResp>('/netease/qr/create', { method: 'POST', body: '{}', signal }),
   neteaseQRPoll: (key: string, signal: AbortSignal) =>
@@ -137,6 +142,7 @@ export interface KugouStatus {
   configured: boolean;
   enabled: boolean;
   loggedIn: boolean;
+  quality?: string;
   userId?: string;
   mid?: string;
   message?: string;

@@ -51,6 +51,8 @@ func (s *Server) registerAdminRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/admin/config/keys", s.requireAdmin(s.handleAdminSaveKeys))
 
 	mux.HandleFunc("GET /api/admin/netease/status", s.requireAdmin(s.handleAdminNeteaseStatus))
+	mux.HandleFunc("POST /api/admin/netease/renewal", s.requireAdmin(s.handleNeteaseRenewal))
+	mux.HandleFunc("GET /api/admin/netease/renewal", s.requireAdmin(s.handleNeteaseRenewal))
 	mux.HandleFunc("POST /api/admin/netease/qr/create", s.requireAdmin(s.handleAdminNeteaseQRCreate))
 	mux.HandleFunc("POST /api/admin/netease/qr/poll", s.requireAdmin(s.handleAdminNeteaseQRPoll))
 
@@ -265,6 +267,7 @@ type adminKeyOut struct {
 
 func (s *Server) buildAdminConfigSnapshot() map[string]any {
 	s.cfgMu.RLock()
+	renewal := s.renewalSnapshotLocked()
 	cfg := s.cfg.Clone()
 	meta := s.meta
 	primary, sources, cacheStats := s.hub.PrimaryProvider(), s.sources(), s.cache.Stats()
@@ -309,6 +312,7 @@ func (s *Server) buildAdminConfigSnapshot() map[string]any {
 			"adminPasswordSet": cfg.AdminPassword != "",
 		},
 		"netease": map[string]any{
+			"renewal":      renewal,
 			"configured":   cfg.NeteaseCookie != "",
 			"cookieMasked": config.MaskSecret(cfg.NeteaseCookie),
 			"cookieKeys":   config.CookieKeys(cfg.NeteaseCookie),
@@ -391,6 +395,7 @@ func (s *Server) checkEnvOverride(key string, editing bool) error {
 }
 
 func (s *Server) applyNeteaseRuntime(cfg config.Config) {
+	s.resetRenewalLocked()
 	s.netease.SetCookie(cfg.NeteaseCookie)
 	useWY := strings.EqualFold(cfg.Provider, "wy") ||
 		(strings.EqualFold(cfg.Provider, "auto") && strings.TrimSpace(cfg.NeteaseCookie) != "")
@@ -523,6 +528,10 @@ func (s *Server) handleAdminSaveNetease(w http.ResponseWriter, r *http.Request) 
 			return err
 		}
 		sec.Netease.Cookie = config.StrPtr(cookie)
+		sec.Netease.RenewedAt = 0
+		if cookie == "" {
+			sec.Netease.AutoRenew = false
+		}
 		cfg.NeteaseCookie = cookie
 		return nil
 	})
@@ -867,6 +876,7 @@ func (s *Server) handleAdminNeteaseQRPoll(w http.ResponseWriter, r *http.Request
 				return staleQR()
 			}
 			sec.Netease.Cookie = config.StrPtr(res.Cookie)
+			sec.Netease.RenewedAt = 0
 			cfg.NeteaseCookie = res.Cookie
 			return nil
 		})

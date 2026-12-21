@@ -158,6 +158,12 @@ export interface AdminConfigSnapshot {
     adminPasswordSet: boolean;
   };
   netease: {
+    renewal: {
+      enabled: boolean;
+      blocked: boolean;
+      renewedAt: number;
+      status: { running: boolean; failed: boolean; message?: string; next?: number };
+    };
     configured: boolean;
     cookieMasked: string;
     cookieKeys: string[];

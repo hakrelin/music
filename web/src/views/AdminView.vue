@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { adminApi, type SaveStorageAccountBody } from '@/api/admin';
 import BrandMark from '@/components/BrandMark.vue';
 import Icon from '@/components/Icon.vue';
@@ -28,6 +28,7 @@ const wyStatus = ref<NeteaseAccountStatus | null>(null);
 const wyStatusLoading = ref(false);
 const wyCookieInput = ref('');
 const wySaving = ref(false);
+const renewalSaving = ref(false);
 const wyQR = ref<QRCreateResp | null>(null);
 const wyQRState = ref('');
 const wyQRHint = ref('');
@@ -49,6 +50,18 @@ let biliQRRequest: AbortController | undefined;
 
 /* ——— 酷狗状态 & 扫码 ——— */
 const kugouStatus = ref<import('@/api/admin').KugouStatus | null>(null);
+const kugouStatusLoading = ref(false);
+const kugouProfile = ref<{ userId: string; nickname: string } | null>(null);
+const kugouQuality = computed(() => {
+  const quality = kugouStatus.value?.quality?.trim() || '320';
+  return quality.toLowerCase() === 'flac' ? 'FLAC' : `${quality} kbps`;
+});
+const kugouLabel = computed(() => {
+  const status = kugouStatus.value;
+  if (!status) return kugouStatusLoading.value ? '检测中…' : '状态未知';
+  if (!status.enabled) return '已停用';
+  return status.loggedIn ? '已登录' : '未登录';
+});
 const kugouQR = ref<QRCreateResp | null>(null);
 const kugouQRState = ref('');
 const kugouQRHint = ref('');
@@ -62,10 +75,14 @@ function stopKugouPoll() {
 }
 
 async function refreshKugouStatus() {
+  kugouStatusLoading.value = true;
   try {
     kugouStatus.value = await adminApi.kugouStatus();
   } catch (e) {
+    kugouStatus.value = null;
     ui.error(e instanceof Error ? e.message : '读取酷狗登录态失败');
+  } finally {
+    kugouStatusLoading.value = false;
   }
 }
 
@@ -99,10 +116,11 @@ async function pollKugouQR(key: string, request: AbortController) {
     if (res.status === 4) {
       stopKugouPoll();
       kugouQRState.value = 'confirmed';
-      kugouQRHint.value = res.nickname ? `已登录：${res.nickname}` : '已登录';
+      kugouProfile.value = res.userId && res.nickname ? { userId: res.userId, nickname: res.nickname } : null;
+      kugouQRHint.value = '';
       kugouQR.value = null;
       if (res.config) applyConfig(res.config);
-      ui.ok('酷狗扫码登录成功，token 已保存并生效');
+      ui.ok('酷狗音乐登录成功');
       void refreshKugouStatus();
       return;
     }
@@ -249,6 +267,11 @@ async function login() {
 async function logout() {
   stopWyPoll();
   stopBiliPoll();
+  stopKugouPoll();
+  kugouQR.value = null;
+  kugouQRHint.value = '';
+  kugouProfile.value = null;
+  kugouStatus.value = null;
   wyQR.value = null;
   biliQR.value = null;
   try {
@@ -263,6 +286,40 @@ async function logout() {
 }
 
 /* ——— 网易云操作 ——— */
+async function toggleRenewal() {
+  const account = cfg.value?.netease;
+  if (!account || renewalSaving.value) return;
+  renewalSaving.value = true;
+  try {
+    account.renewal = await adminApi.neteaseRenewal(!account.renewal.enabled);
+    ui.ok(account.renewal.enabled ? '已开启网易云自动续期' : '已关闭网易云自动续期');
+  } catch (e) {
+    ui.error(e instanceof Error ? e.message : '保存续期设置失败');
+  } finally {
+    renewalSaving.value = false;
+  }
+}
+
+// 只在等待续期结果时轮询本机状态，不触发额外的上游登录请求。
+watch(() => cfg.value?.netease.renewal, (renewal, _, onCleanup) => {
+  if (!renewal?.enabled) return;
+  let timer: number;
+  const poll = async () => {
+    if (cfg.value?.netease.renewal !== renewal || renewalSaving.value) return;
+    try {
+      const latest = await adminApi.neteaseRenewal();
+      if (cfg.value?.netease.renewal === renewal && !renewalSaving.value) {
+        cfg.value.netease.renewal = latest;
+      }
+    } catch {
+      if (cfg.value?.netease.renewal === renewal) timer = window.setTimeout(poll, 30000);
+    }
+  };
+  const wait = renewal.status.running ? 0 : (renewal.status.next || 0) * 1000 - Date.now();
+  timer = window.setTimeout(poll, Math.max(4000, wait + 2000));
+  onCleanup(() => window.clearTimeout(timer));
+});
+
 async function refreshWyStatus() {
   wyStatusLoading.value = true;
   try {
@@ -687,6 +744,32 @@ onBeforeUnmount(() => {
               </div>
             </div>
 
+            <div class="toggle-list">
+              <label class="toggle-item">
+                <input
+                  type="checkbox"
+                  :checked="cfg.netease.renewal.enabled"
+                  :disabled="renewalSaving || cfg.netease.renewal.blocked || cfg.netease.renewal.status.running || !cfg.netease.configured"
+                  @click.prevent="toggleRenewal"
+                />
+                <span>
+                  <b>自动续期网易云登录</b>
+                  <small v-if="cfg.netease.renewal.blocked">Cookie 由服务器环境变量管理，无法自动更新。</small>
+                  <small v-else-if="!cfg.netease.configured">登录网易云后可开启。</small>
+                  <small v-else>每 12 小时尝试续期。部分扫码登录不支持续期，失效后仍需重新登录。</small>
+                </span>
+              </label>
+              <div v-if="cfg.netease.renewal.enabled" class="sub" role="status">
+                <p v-if="cfg.netease.renewal.status.running">正在续期并核对账号…</p>
+                <p v-else-if="cfg.netease.renewal.status.message" :class="cfg.netease.renewal.status.failed ? 'warn-text' : 'ok-text'">
+                  {{ cfg.netease.renewal.status.message }}
+                </p>
+                <p v-if="cfg.netease.renewal.renewedAt">上次成功 {{ new Date(cfg.netease.renewal.renewedAt * 1000).toLocaleString() }}</p>
+                <p v-if="cfg.netease.renewal.status.next && !cfg.netease.renewal.status.running">下次尝试 {{ new Date(cfg.netease.renewal.status.next * 1000).toLocaleString() }}</p>
+                <p v-else-if="!cfg.netease.renewal.status.running">等待首次续期…</p>
+              </div>
+            </div>
+
             <div class="qr-area">
               <div class="qr-actions">
                 <button class="btn btn-primary btn-sm" type="button" @click="startWyQR">
@@ -856,39 +939,53 @@ onBeforeUnmount(() => {
           </section>
 
           <!-- 酷狗音乐：扫码登录（付费曲目高码率需要登录态） -->
-          <section v-if="cfg" class="card" aria-label="酷狗登录态">
+          <section class="card kugou-card" aria-label="酷狗登录态">
             <div class="card-head">
               <div>
                 <h2>酷狗音乐</h2>
-                <p class="sub">
-                  匿名即可搜歌与播放免费曲目（320k）；登录后付费/会员曲目才有机会拿到高码率。
-                </p>
+                <p class="sub">扫码登录后可按账号权限播放会员曲目。<span class="quality">优先音质 {{ kugouQuality }}</span></p>
               </div>
-              <span class="tag" :class="kugouStatus?.loggedIn ? '' : 'gold'">
-                {{ kugouStatus?.loggedIn ? '已登录' : '未登录' }}
+              <span class="tag" :class="{ gold: !kugouStatus?.enabled || !kugouStatus.loggedIn }">
+                {{ kugouLabel }}
               </span>
             </div>
-            <div class="status-grid">
-              <div class="status-item">
-                <span>登录用户</span>
-                <b>{{ kugouStatus?.loggedIn ? kugouStatus.userId || '已登录' : '未登录' }}</b>
-              </div>
-              <div class="status-item">
-                <span>设备 MID</span>
-                <b class="mono">{{ (kugouStatus?.mid || '').slice(0, 12) || '-' }}</b>
-              </div>
-              <div class="status-item">
-                <span>状态</span>
-                <b>{{ kugouStatus?.message || '-' }}</b>
+            <div class="status-box">
+              <div class="status-row">
+                <div class="acct-info" aria-live="polite">
+                  <span class="acct-avatar kugou-avatar" aria-hidden="true">
+                    <Icon name="music" :size="20" />
+                  </span>
+                  <div v-if="kugouStatus?.loggedIn">
+                    <b>
+                      {{ kugouProfile && kugouProfile.userId === kugouStatus.userId ? kugouProfile.nickname : '酷狗用户' }}
+                    </b>
+                    <small class="kugou-ids">
+                      <span v-if="kugouStatus.userId">UID {{ kugouStatus.userId }}</span>
+                      <span v-if="kugouStatus.mid">MID {{ kugouStatus.mid.slice(0, 12) }}</span>
+                    </small>
+                  </div>
+                  <div v-else-if="kugouStatus">
+                    <b>尚未登录酷狗音乐</b>
+                    <small>{{ kugouStatus.enabled ? '可搜索和播放免费曲目' : '酷狗音源已关闭' }}</small>
+                  </div>
+                  <div v-else>
+                    <b>{{ kugouStatusLoading ? '正在读取账号信息…' : '暂时无法读取账号信息' }}</b>
+                  </div>
+                </div>
+                <button
+                  class="btn btn-ghost btn-sm"
+                  type="button"
+                  :disabled="kugouStatusLoading"
+                  @click="refreshKugouStatus"
+                >
+                  {{ kugouStatusLoading ? '检测中…' : '检测登录态' }}
+                </button>
               </div>
             </div>
             <div class="qr-area">
               <div class="qr-actions">
                 <button class="btn btn-primary btn-sm" type="button" @click="startKugouQR">
                   {{ kugouQR ? '刷新酷狗二维码' : '扫码登录酷狗' }}
-                </button>
-                <button class="btn btn-ghost btn-sm" type="button" @click="refreshKugouStatus">
-                  检测登录态
                 </button>
                 <button
                   v-if="kugouQR"
@@ -1318,6 +1415,29 @@ onBeforeUnmount(() => {
   object-fit: cover;
   flex: none;
 }
+.kugou-avatar {
+  display: grid;
+  place-items: center;
+  background: var(--sage-2);
+  color: var(--green);
+}
+.acct-info .kugou-ids {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 10px;
+}
+.kugou-card .quality {
+  display: inline-block;
+}
+.kugou-card .acct-info b {
+  overflow-wrap: anywhere;
+}
+.kugou-card .status-row .btn {
+  flex: none;
+}
+.kugou-card .qr-area {
+  margin-bottom: 0;
+}
 .toggle-list {
   display: grid;
   gap: 10px;
@@ -1510,6 +1630,22 @@ onBeforeUnmount(() => {
   }
   .card {
     padding: 18px 16px;
+  }
+}
+@media (max-width: 360px) {
+  .kugou-card .status-box {
+    padding: 10px;
+  }
+  .kugou-card .status-row,
+  .kugou-card .acct-info {
+    gap: 6px;
+  }
+  .kugou-avatar {
+    width: 32px;
+    height: 32px;
+  }
+  .kugou-card .status-row .btn {
+    padding: 0 9px;
   }
 }
 </style>

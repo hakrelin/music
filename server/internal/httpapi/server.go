@@ -28,8 +28,8 @@ import (
 	"github.com/hakrelin/music/server/internal/provider/demo"
 	"github.com/hakrelin/music/server/internal/provider/kugou"
 	"github.com/hakrelin/music/server/internal/provider/netease"
-	"github.com/hakrelin/music/server/internal/storage"
 	"github.com/hakrelin/music/server/internal/stickers"
+	"github.com/hakrelin/music/server/internal/storage"
 	"github.com/hakrelin/music/server/internal/webui"
 )
 
@@ -56,6 +56,8 @@ type Server struct {
 	adminSessions map[string]time.Time
 	loginFails    map[string]loginAttempts
 	adminQRs      map[string]*adminQR // 由 cfgMu 保护
+	wyRenew       renewalState        // 由 cfgMu 保护
+	wyWake        chan struct{}
 }
 
 // Options 构造 Server。
@@ -108,6 +110,7 @@ func New(opts Options) *Server {
 		}
 	}
 	return &Server{
+		wyWake:        make(chan struct{}, 1),
 		cfg:           opts.Config.Clone(),
 		meta:          meta,
 		hub:           opts.Hub,

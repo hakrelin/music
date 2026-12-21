@@ -74,6 +74,8 @@ VITE_MOCK=1 npm --prefix web run dev
 
 - 路径优先级：`MUSIC_SECRETS_FILE` → 主配置 `secretsFile` → `<dataDir>/secrets.json`（systemd 部署下 `/var/lib/musicd/secrets.json` 可写）→ 本地开发 `server/secrets.local.json`。
 - 既可直接编辑该文件，也可以直接打开 `/admin` 管理后台，使用服务器 `rootPassword` 登录后扫码登录网易云 / B 站或粘贴显式 Cookie 与各类 Key（自动以 `0600` 权限落盘并热生效）。
+- 网易云登录后可在后台勾选「自动续期网易云登录」，默认关闭。首次开启会立即尝试，成功后每 12 小时续期一次，网络异常时 1 小时后重试。只有校验为同一账号的新凭据才会保存，清空 Cookie 会关闭续期。通过 `MUSIC_NETEASE_COOKIE` 配置时不可开启。
+- 部分扫码登录无法续期，已失效的凭据需要重新登录。后台会显示续期结果和下次尝试时间。测试站和正式站请使用独立登录会话，避免一站换发凭据影响另一站。
 - 环境变量优先于文件，管理后台会拒绝修改由环境变量控制的字段。
 - B 站音源默认启用且默认使用登录态（`bilibili.useLogin = true`），需显式配置含 `SESSDATA` 的 Cookie（或在 `/admin` 扫码登录）。
 
