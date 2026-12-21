@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/hakrelin/music/server/internal/config"
+	"github.com/hakrelin/music/server/internal/provider/kugou"
 )
 
 // 酷狗扫码登录（管理后台用）。
@@ -21,16 +22,17 @@ func (s *Server) registerKugouAdminRoutes(mux *http.ServeMux) {
 }
 
 type kugouStatusOut struct {
-	Configured bool   `json:"configured"`
-	Enabled    bool   `json:"enabled"`
-	LoggedIn   bool   `json:"loggedIn"`
-	UserID     string `json:"userId,omitempty"`
-	MID        string `json:"mid,omitempty"`
-	Quality    string `json:"quality,omitempty"`
-	Message    string `json:"message,omitempty"`
+	Configured  bool               `json:"configured"`
+	Enabled     bool               `json:"enabled"`
+	LoggedIn    bool               `json:"loggedIn"`
+	UserID      string             `json:"userId,omitempty"`
+	MID         string             `json:"mid,omitempty"`
+	Quality     string             `json:"quality,omitempty"`
+	Memberships []kugou.Membership `json:"memberships"`
+	Message     string             `json:"message,omitempty"`
 }
 
-func (s *Server) handleAdminKugouStatus(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) handleAdminKugouStatus(w http.ResponseWriter, r *http.Request) {
 	s.cfgMu.RLock()
 	cfg := s.cfg
 	s.cfgMu.RUnlock()
@@ -45,13 +47,21 @@ func (s *Server) handleAdminKugouStatus(w http.ResponseWriter, _ *http.Request) 
 	case !out.Enabled:
 		out.Message = "酷狗音源已关闭"
 	case out.LoggedIn:
-		q := strings.TrimSpace(cfg.Kugou.Quality)
-		if q == "" {
-			q = "320"
+		ctx, cancel := context.WithTimeout(r.Context(), 6*time.Second)
+		defer cancel()
+		out.Memberships = s.kugou.Memberships(ctx, out.UserID)
+		switch {
+		case out.Memberships == nil:
+			out.Message = "暂时无法核实会员权益，请重新检测"
+		case len(out.Memberships) == 0:
+			out.Message = "免费曲目及已购内容"
+		case len(out.Memberships) == 1 && out.Memberships[0].Name == "音乐包":
+			out.Message = "免费曲目、音乐包覆盖的曲目及已购内容"
+		default:
+			out.Message = "免费曲目、会员套餐覆盖的曲目及已购内容"
 		}
-		out.Message = "已登录：付费/会员曲目走 /v5/url，音质 " + q
 	default:
-		out.Message = "未登录：只能播放免费曲目（128k/320k），付费曲目回落 128k"
+		out.Message = "免费曲目"
 	}
 	writeJSON(w, http.StatusOK, out)
 }

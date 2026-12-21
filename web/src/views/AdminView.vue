@@ -60,8 +60,10 @@ const kugouLabel = computed(() => {
   const status = kugouStatus.value;
   if (!status) return kugouStatusLoading.value ? '检测中…' : '状态未知';
   if (!status.enabled) return '已停用';
+  if (status.loggedIn && !status.memberships) return '待核实';
   return status.loggedIn ? '已登录' : '未登录';
 });
+let kugouStatusRequest = 0;
 const kugouQR = ref<QRCreateResp | null>(null);
 const kugouQRState = ref('');
 const kugouQRHint = ref('');
@@ -75,14 +77,17 @@ function stopKugouPoll() {
 }
 
 async function refreshKugouStatus() {
+  const request = ++kugouStatusRequest;
   kugouStatusLoading.value = true;
   try {
-    kugouStatus.value = await adminApi.kugouStatus();
+    const status = await adminApi.kugouStatus();
+    if (request === kugouStatusRequest) kugouStatus.value = status;
   } catch (e) {
+    if (request !== kugouStatusRequest) return;
     kugouStatus.value = null;
     ui.error(e instanceof Error ? e.message : '读取酷狗登录态失败');
   } finally {
-    kugouStatusLoading.value = false;
+    if (request === kugouStatusRequest) kugouStatusLoading.value = false;
   }
 }
 
@@ -121,6 +126,7 @@ async function pollKugouQR(key: string, request: AbortController) {
       kugouQR.value = null;
       if (res.config) applyConfig(res.config);
       ui.ok('酷狗音乐登录成功');
+      kugouStatus.value = null;
       void refreshKugouStatus();
       return;
     }
@@ -271,6 +277,8 @@ async function logout() {
   kugouQR.value = null;
   kugouQRHint.value = '';
   kugouProfile.value = null;
+  kugouStatusRequest++;
+  kugouStatusLoading.value = false;
   kugouStatus.value = null;
   wyQR.value = null;
   biliQR.value = null;
@@ -943,9 +951,9 @@ onBeforeUnmount(() => {
             <div class="card-head">
               <div>
                 <h2>酷狗音乐</h2>
-                <p class="sub">扫码登录后可按账号权限播放会员曲目。<span class="quality">优先音质 {{ kugouQuality }}</span></p>
+                <p class="sub">扫码登录后可查看播放权益。</p>
               </div>
-              <span class="tag" :class="{ gold: !kugouStatus?.enabled || !kugouStatus.loggedIn }">
+              <span class="tag" :class="{ gold: kugouLabel !== '已登录' }">
                 {{ kugouLabel }}
               </span>
             </div>
@@ -966,7 +974,7 @@ onBeforeUnmount(() => {
                   </div>
                   <div v-else-if="kugouStatus">
                     <b>尚未登录酷狗音乐</b>
-                    <small>{{ kugouStatus.enabled ? '可搜索和播放免费曲目' : '酷狗音源已关闭' }}</small>
+                    <small>{{ kugouStatus.enabled ? '使用酷狗音乐 App 扫码登录' : '酷狗音源已关闭' }}</small>
                   </div>
                   <div v-else>
                     <b>{{ kugouStatusLoading ? '正在读取账号信息…' : '暂时无法读取账号信息' }}</b>
@@ -982,6 +990,25 @@ onBeforeUnmount(() => {
                 </button>
               </div>
             </div>
+            <dl v-if="kugouStatus?.enabled" class="kugou-rights" aria-live="polite">
+              <dt>会员权益</dt>
+              <dd v-if="!kugouStatus.loggedIn">登录后可查看</dd>
+              <dd v-else-if="!kugouStatus.memberships" class="warn-text">暂未核实</dd>
+              <dd v-else-if="!kugouStatus.memberships.length">普通账号</dd>
+              <dd v-else>
+                <div v-for="item in kugouStatus.memberships" :key="item.name" class="kugou-plan">
+                  <b class="ok-text">{{ item.name }}</b>
+                  <small v-if="item.expires">{{ item.expires.slice(0, 16) }} 到期（北京时间）</small>
+                </div>
+              </dd>
+              <dt>播放权限</dt>
+              <dd>
+                {{ kugouStatus.message }}
+                <small v-if="kugouStatus.memberships?.length">付费专辑需单独购买</small>
+              </dd>
+              <dt>优先音质</dt>
+              <dd>{{ kugouQuality }}<small>实际音质以单曲授权为准</small></dd>
+            </dl>
             <div class="qr-area">
               <div class="qr-actions">
                 <button class="btn btn-primary btn-sm" type="button" @click="startKugouQR">
@@ -1426,8 +1453,38 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   column-gap: 10px;
 }
-.kugou-card .quality {
-  display: inline-block;
+.kugou-rights {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px 18px;
+  margin: 16px 0;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.kugou-rights dt,
+.kugou-rights small {
+  color: var(--muted);
+}
+.kugou-rights dd {
+  margin: 0;
+}
+.kugou-rights small {
+  font-size: 11px;
+}
+.kugou-rights dd,
+.kugou-plan {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 10px;
+}
+.kugou-plan {
+  width: 100%;
+}
+@media (max-width: 520px) {
+  .kugou-rights small {
+    width: 100%;
+  }
 }
 .kugou-card .acct-info b {
   overflow-wrap: anywhere;

@@ -143,6 +143,7 @@ export interface KugouStatus {
   enabled: boolean;
   loggedIn: boolean;
   quality?: string;
+  memberships: { name: string; expires?: string }[] | null;
   userId?: string;
   mid?: string;
   message?: string;
