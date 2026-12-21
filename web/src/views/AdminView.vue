@@ -765,15 +765,19 @@ onBeforeUnmount(() => {
                   <b>自动续期网易云登录</b>
                   <small v-if="cfg.netease.renewal.blocked">Cookie 由服务器环境变量管理，无法自动更新。</small>
                   <small v-else-if="!cfg.netease.configured">登录网易云后可开启。</small>
-                  <small v-else>每 12 小时尝试续期。部分扫码登录不支持续期，失效后仍需重新登录。</small>
+                  <small v-else>每 12 小时尝试续期。只有换发新凭据并核对账号后才记为成功。</small>
                 </span>
               </label>
               <div v-if="cfg.netease.renewal.enabled" class="sub" role="status">
                 <p v-if="cfg.netease.renewal.status.running">正在续期并核对账号…</p>
-                <p v-else-if="cfg.netease.renewal.status.message" :class="cfg.netease.renewal.status.failed ? 'warn-text' : 'ok-text'">
+                <p v-else-if="cfg.netease.renewal.status.message" :class="{
+                  'warn-text': cfg.netease.renewal.status.failed,
+                  'ok-text': !cfg.netease.renewal.status.failed && !cfg.netease.renewal.status.unchanged,
+                }">
                   {{ cfg.netease.renewal.status.message }}
                 </p>
-                <p v-if="cfg.netease.renewal.renewedAt">上次成功 {{ new Date(cfg.netease.renewal.renewedAt * 1000).toLocaleString() }}</p>
+                <p v-if="cfg.netease.renewal.status.attemptedAt">上次尝试 {{ new Date(cfg.netease.renewal.status.attemptedAt * 1000).toLocaleString() }}</p>
+                <p v-if="cfg.netease.renewal.renewedAt">上次换发成功 {{ new Date(cfg.netease.renewal.renewedAt * 1000).toLocaleString() }}</p>
                 <p v-if="cfg.netease.renewal.status.next && !cfg.netease.renewal.status.running">下次尝试 {{ new Date(cfg.netease.renewal.status.next * 1000).toLocaleString() }}</p>
                 <p v-else-if="!cfg.netease.renewal.status.running">等待首次续期…</p>
               </div>

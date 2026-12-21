@@ -35,9 +35,19 @@ type AuthSecrets struct {
 
 // NeteaseSecrets 管理网易云显式 Cookie。
 type NeteaseSecrets struct {
-	Cookie    *string `json:"cookie,omitempty"`
-	AutoRenew bool    `json:"autoRenew,omitempty"`
-	RenewedAt int64   `json:"renewedAt,omitempty"`
+	Cookie      *string       `json:"cookie,omitempty"`
+	AutoRenew   bool          `json:"autoRenew,omitempty"`
+	RenewedAt   int64         `json:"renewedAt,omitempty"`
+	LastRenewal RenewalRecord `json:"lastRenewal,omitzero"`
+}
+
+// RenewalRecord 记录非敏感的续期结果，避免服务重启后提前重复换发。
+type RenewalRecord struct {
+	AttemptedAt int64  `json:"attemptedAt,omitempty"`
+	Next        int64  `json:"next,omitempty"`
+	Message     string `json:"message,omitempty"`
+	Failed      bool   `json:"failed"`
+	Unchanged   bool   `json:"unchanged,omitempty"`
 }
 
 // BilibiliSecrets 管理 B 站开关、登录态策略与显式 Cookie。

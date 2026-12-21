@@ -162,7 +162,14 @@ export interface AdminConfigSnapshot {
       enabled: boolean;
       blocked: boolean;
       renewedAt: number;
-      status: { running: boolean; failed: boolean; message?: string; next?: number };
+      status: {
+        running: boolean;
+        failed: boolean;
+        unchanged?: boolean;
+        message?: string;
+        attemptedAt?: number;
+        next?: number;
+      };
     };
     configured: boolean;
     cookieMasked: string;

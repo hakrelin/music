@@ -14,7 +14,7 @@ import (
 func TestNeteaseRenewal(t *testing.T) {
 	const endpoint = "/api/admin/netease/renewal"
 	const save = "/api/admin/config/netease"
-	for _, name := range []string{"success", "stale", "network", "disk", "override", "clear"} {
+	for _, name := range []string{"success", "stale", "network", "disk", "override", "clear", "unchanged"} {
 		t.Run(name, func(t *testing.T) {
 			s, h, path := newTestServer(t)
 			enable := map[string]bool{"enabled": true}
@@ -47,6 +47,8 @@ func TestNeteaseRenewal(t *testing.T) {
 				switch name {
 				case "network":
 					return "", netease.ErrRenewUnavailable
+				case "unchanged":
+					return "", netease.ErrSameCredential
 				case "disk":
 					if err := os.Rename(path, path+".original"); err != nil {
 						t.Fatal(err)
@@ -80,6 +82,14 @@ func TestNeteaseRenewal(t *testing.T) {
 			}
 			if name == "clear" && sec.Netease.AutoRenew {
 				t.Fatal("still enabled after logout")
+			}
+			if name == "unchanged" {
+				result := sec.Netease.LastRenewal
+				if result.Failed || !result.Unchanged || sec.Netease.RenewedAt != 0 || result.AttemptedAt == 0 || result.Next-result.AttemptedAt != 43200 {
+					t.Fatalf("unexpected unchanged record: %#v", result)
+				}
+				restarted := New(Options{Config: s.cfg, Meta: config.Meta{Secrets: sec, SecretsPath: path}})
+				restarted.renewIfDue(t.Context(), never)
 			}
 			if name == "network" && (time.Until(time.Unix(s.wyRenew.Next, 0)) > time.Hour || !s.wyRenew.Failed) {
 				t.Fatal("expected retry")

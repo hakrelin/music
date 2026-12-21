@@ -13,10 +13,8 @@ import (
 const renewInterval = 12 * time.Hour
 
 type renewalState struct {
-	Running    bool   `json:"running"`
-	Message    string `json:"message,omitempty"`
-	Failed     bool   `json:"failed"`
-	Next       int64  `json:"next,omitempty"`
+	config.RenewalRecord
+	Running    bool `json:"running"`
 	generation uint64
 }
 
@@ -32,7 +30,7 @@ func (s *Server) renewalSnapshotLocked() map[string]any {
 }
 
 func (s *Server) resetRenewalLocked() {
-	s.wyRenew = renewalState{generation: s.wyRenew.generation + 1}
+	s.wyRenew = renewalState{generation: s.wyRenew.generation + 1, RenewalRecord: s.meta.Secrets.Netease.LastRenewal}
 	select {
 	case s.wyWake <- struct{}{}:
 	default:
@@ -112,7 +110,8 @@ func (s *Server) renewIfDue(ctx context.Context, renew func(context.Context, str
 	defer cancel()
 	var candidate string
 	var err error
-	if !config.CheckWritable(path) {
+	writable := config.CheckWritable(path)
+	if !writable {
 		err = errors.New("密钥文件不可写，请检查服务器配置")
 	} else {
 		candidate, err = renew(probe, old)
@@ -126,29 +125,40 @@ func (s *Server) renewIfDue(ctx context.Context, renew func(context.Context, str
 	}
 	s.wyRenew.Running = false
 	now := time.Now()
-	if err == nil {
-		sec := s.meta.Secrets.Clone()
+	record := config.RenewalRecord{AttemptedAt: now.Unix(), Next: now.Add(renewInterval).Unix()}
+	sec := s.meta.Secrets.Clone()
+	if err != nil {
+		record.Unchanged = errors.Is(err, netease.ErrNoRenewal) || errors.Is(err, netease.ErrSameCredential)
+		record.Failed = !record.Unchanged
+		record.Message = err.Error()
+		if errors.Is(err, netease.ErrRenewUnavailable) {
+			record.Next = now.Add(time.Hour).Unix()
+		}
+	} else {
 		sec.Netease.Cookie = config.StrPtr(candidate)
 		sec.Netease.RenewedAt = now.Unix()
-		if config.SaveSecrets(path, sec) != nil {
-			err = errors.New("新凭据保存失败，请检查磁盘和登录状态")
-		} else {
-			s.meta.Secrets, s.meta.SecretsExists = sec, true
-			s.cfg.NeteaseCookie = candidate
-			s.netease.SetCookie(candidate)
-			s.hub.ClearURLCache("wy")
-		}
+		record.Message = "已验证账号并保存新凭据"
 	}
-	s.wyRenew.Next = now.Add(renewInterval).Unix()
-	s.wyRenew.Failed = err != nil
-	if err != nil {
-		if errors.Is(err, netease.ErrRenewUnavailable) {
-			s.wyRenew.Next = now.Add(time.Hour).Unix()
-		}
-		s.wyRenew.Message = err.Error()
-		s.log.Warn("网易云自动续期未完成", "reason", s.wyRenew.Message)
+	sec.Netease.LastRenewal = record
+	s.wyRenew.RenewalRecord = record
+	if !writable {
+		s.log.Warn(record.Message)
 		return
 	}
-	s.wyRenew.Message = "已验证账号并保存新凭据"
+	if config.SaveSecrets(path, sec) != nil {
+		s.wyRenew.Failed = true
+		s.wyRenew.Unchanged = false
+		s.wyRenew.Message = "续期结果保存失败，请检查磁盘和登录状态"
+		s.log.Warn(s.wyRenew.Message)
+		return
+	}
+	s.meta.Secrets, s.meta.SecretsExists = sec, true
+	if err != nil {
+		s.log.Warn("网易云自动续期未换发凭据", "reason", record.Message)
+		return
+	}
+	s.cfg.NeteaseCookie = candidate
+	s.netease.SetCookie(candidate)
+	s.hub.ClearURLCache("wy")
 	s.log.Info("网易云自动续期成功")
 }

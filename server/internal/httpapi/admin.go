@@ -529,6 +529,7 @@ func (s *Server) handleAdminSaveNetease(w http.ResponseWriter, r *http.Request) 
 		}
 		sec.Netease.Cookie = config.StrPtr(cookie)
 		sec.Netease.RenewedAt = 0
+		sec.Netease.LastRenewal = config.RenewalRecord{}
 		if cookie == "" {
 			sec.Netease.AutoRenew = false
 		}
@@ -877,6 +878,7 @@ func (s *Server) handleAdminNeteaseQRPoll(w http.ResponseWriter, r *http.Request
 			}
 			sec.Netease.Cookie = config.StrPtr(res.Cookie)
 			sec.Netease.RenewedAt = 0
+			sec.Netease.LastRenewal = config.RenewalRecord{}
 			cfg.NeteaseCookie = res.Cookie
 			return nil
 		})

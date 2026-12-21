@@ -110,6 +110,7 @@ func New(opts Options) *Server {
 		}
 	}
 	return &Server{
+		wyRenew:       renewalState{RenewalRecord: meta.Secrets.Netease.LastRenewal},
 		wyWake:        make(chan struct{}, 1),
 		cfg:           opts.Config.Clone(),
 		meta:          meta,

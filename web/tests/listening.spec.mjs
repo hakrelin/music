@@ -891,6 +891,32 @@ test('酷狗账号栏支持检测、取消扫码和扫码后更新账号', async
   await expect(photo).toHaveCount(0);
 });
 
+test('网易云原登录有效但未换发凭据时，不误报成功或失效', async ({ page }) => {
+  await page.route('**/api/admin/config', async route => {
+    const response = await route.fetch();
+    const json = await response.json();
+    json.netease.configured = true;
+    json.netease.renewal = {
+      enabled: true, blocked: false, renewedAt: 0,
+      status: {
+        running: false, failed: false, unchanged: true,
+        attemptedAt: 1735689600, next: Math.floor(Date.now() / 1000) + 43200,
+        message: '登录仍有效。网易云未返回登录凭据，无法确认有效期是否延长',
+      },
+    };
+    await route.fulfill({ response, json });
+  });
+  await page.goto('/admin');
+  await page.getByLabel('管理员口令', { exact: true }).fill('test-room-owner');
+  await page.getByRole('button', { name: '登录管理后台' }).click();
+  const result = page.getByRole('region', { name: '网易云音乐账号' }).getByRole('status');
+  await expect(result).toContainText('登录仍有效');
+  await expect(result).toContainText('上次尝试');
+  await expect(result).toContainText('下次尝试');
+  await expect(result).not.toContainText('换发成功');
+  await expect(result.locator('.ok-text, .warn-text')).toHaveCount(0);
+});
+
 test('网易云续期默认关闭，手动开启后显示结果并允许关闭', async ({ page }) => {
   await page.route('**/api/admin/config', async route => {
     const response = await route.fetch();
