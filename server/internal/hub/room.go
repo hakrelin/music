@@ -392,6 +392,7 @@ func (r *Room) doStart() {
 			r.queue = r.queue[1:]
 			r.version++
 			r.mu.Unlock()
+			r.hub.reportVIPFailure(cand, err)
 			r.pushNotice(fmt.Sprintf("「%s」无法播放，已跳过", cand.Name), "warn")
 			r.broadcastQueue()
 			continue
@@ -522,6 +523,7 @@ func (r *Room) doAdvance(reason string) {
 			r.queue = append(r.queue[:idx], r.queue[idx+1:]...)
 			r.version++
 			r.mu.Unlock()
+			r.hub.reportVIPFailure(cand, err)
 			r.pushNotice(fmt.Sprintf("「%s」无法播放，已跳过", cand.Name), "warn")
 			r.broadcastQueue()
 			continue
@@ -704,6 +706,9 @@ func (r *Room) pick(c *Client, t model.Track) (string, string) {
 				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 				if meta, derr := dp.TrackDetail(ctx, t.ID); derr == nil && meta.Duration > 0 {
 					t.Duration = meta.Duration
+					if meta.Fee != 0 {
+						t.Fee = meta.Fee
+					}
 					if t.Artist == "" {
 						t.Artist = meta.Artist
 					}

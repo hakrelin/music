@@ -130,6 +130,12 @@ func (c *Client) handleMediaRefresh(m *inMsg) {
 	ctx, cancel := context.WithTimeout(context.Background(), providerTimeout)
 	defer cancel()
 	if err := c.hub.resolveMedia(ctx, &track, m.FailedURL, m.Lower); err != nil {
+		c.room.mu.Lock()
+		current := !c.room.closed && len(c.room.queue) > 0 && c.room.queue[0].QueueID == track.QueueID
+		c.room.mu.Unlock()
+		if current {
+			c.hub.reportVIPFailure(track, err)
+		}
 		c.sendErrorCode("provider_error", "播放地址刷新失败", m.Req)
 		return
 	}

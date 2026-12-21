@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -79,6 +80,27 @@ type resolveFlight struct {
 
 func (h *Hub) resolveTrack(ctx context.Context, t *model.Track) error {
 	return h.resolveMedia(ctx, t, "", false)
+}
+
+// 仅在实际跳过曲目或当前播放刷新失败后记录，排除导入预检、预加载和缓存兜底成功。
+// 通知程序只读取这些字段，不传递用户昵称、播放链接和上游错误。
+func (h *Hub) reportVIPFailure(t model.Track, err error) {
+	if !errors.Is(err, provider.ErrVIPPermission) || (t.Source != "wy" && t.Source != "kg") {
+		return
+	}
+	origin := "auto"
+	if t.Nick != "" {
+		origin = "pick"
+	}
+	field := func(s string) string {
+		r := []rune(strings.Join(strings.Fields(s), " "))
+		if len(r) == 0 {
+			return "-"
+		}
+		return url.QueryEscape(string(r[:min(len(r), 96)]))
+	}
+	h.log.Warn("vip_playback_denied", "source", t.Source, "track", field(t.ID),
+		"origin", origin, "title", field(t.Name), "artist", field(t.Artist))
 }
 
 // ClearURLCache 清理进程内解析缓存（source 为空时清空全部，否则只清该音乐源）。

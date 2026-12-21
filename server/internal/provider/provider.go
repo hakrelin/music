@@ -5,12 +5,16 @@ package provider
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"sync"
 
 	"github.com/hakrelin/music/server/internal/model"
 )
+
+// ErrVIPPermission 表示会员曲目因权限不足无法播放。普通空地址、网络错误不属于此类。
+var ErrVIPPermission = errors.New("会员曲目播放权限不足")
 
 // Provider 是一个音乐源。
 type Provider interface {

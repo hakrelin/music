@@ -425,7 +425,7 @@ func (p *Provider) Resolve(ctx context.Context, t *model.Track) error {
 	if err != nil {
 		return fmt.Errorf("netease.Resolve: %w", err)
 	}
-	url, _, err := p.resolveURL(ctx, songID)
+	url, _, err := p.resolveURLAtBitrate(ctx, songID, false, t.Fee)
 	if err != nil {
 		return fmt.Errorf("netease.Resolve: 曲目 %s《%s》无法解析播放地址（fee=%d）: %w", t.ID, t.Name, t.Fee, err)
 	}
@@ -435,17 +435,17 @@ func (p *Provider) Resolve(ctx context.Context, t *model.Track) error {
 
 // resolveURL 依次尝试 320k、128k，返回第一个非空地址。
 func (p *Provider) resolveURL(ctx context.Context, songID int64) (string, int, error) {
-	return p.resolveURLAtBitrate(ctx, songID, false)
+	return p.resolveURLAtBitrate(ctx, songID, false, 0)
 }
 
-func (p *Provider) resolveURLAtBitrate(ctx context.Context, songID int64, lower bool) (string, int, error) {
+func (p *Provider) resolveURLAtBitrate(ctx context.Context, songID int64, lower bool, fee int) (string, int, error) {
 	rates := []int{320000, 128000}
 	if lower {
 		rates = []int{128000}
 	}
 	var lastErr error
 	for _, br := range rates {
-		url, actual, err := p.songURL(ctx, songID, br)
+		url, actual, err := p.songURL(ctx, songID, br, fee)
 		if err == nil && url != "" {
 			return url, actual, nil
 		}
@@ -467,7 +467,7 @@ func (p *Provider) ResolveFresh(ctx context.Context, t *model.Track, lower bool)
 	if err != nil {
 		return err
 	}
-	url, _, err := p.resolveURLAtBitrate(ctx, id, lower)
+	url, _, err := p.resolveURLAtBitrate(ctx, id, lower, t.Fee)
 	if err == nil {
 		t.URL = url
 	}
@@ -479,7 +479,7 @@ func (p *Provider) ResolveFresh(ctx context.Context, t *model.Track, lower bool)
 //
 // 为什么要重试整个请求：网易云每次返回的主机是随机分配的，一轮探测下来所有
 // 候选都不通时，重新要一次签名往往就落到健康节点上了。
-func (p *Provider) songURL(ctx context.Context, songID int64, br int) (string, int, error) {
+func (p *Provider) songURL(ctx context.Context, songID int64, br, fee int) (string, int, error) {
 	// ids 字段是「JSON 数组字符串」而不是数组本身，网页端就是这么传的。
 	payload := map[string]any{
 		"ids": fmt.Sprintf("[%d]", songID),
@@ -493,9 +493,14 @@ func (p *Provider) songURL(ctx context.Context, songID int64, br int) (string, i
 				URL  string `json:"url"`
 				Br   int    `json:"br"`
 				Code int    `json:"code"`
+				Fee  *int   `json:"fee"`
 			} `json:"data"`
 		}
 		if err := p.weapi(ctx, "song/enhance/player/url", payload, &resp); err != nil {
+			var apiErr *weapiError
+			if fee == 1 && errors.As(err, &apiErr) && apiErr.Code == 301 {
+				return "", 0, provider.ErrVIPPermission
+			}
 			return "", 0, fmt.Errorf("请求播放地址失败: %w", err)
 		}
 		if len(resp.Data) == 0 {
@@ -503,6 +508,14 @@ func (p *Provider) songURL(ctx context.Context, songID int64, br int) (string, i
 		}
 		raw := forceHTTPS(resp.Data[0].URL)
 		if raw == "" {
+			item := resp.Data[0]
+			if item.Fee != nil {
+				fee = *item.Fee
+			}
+			// 匿名请求会员曲实测为 code=-110。只看单曲业务码，不把 CDN 403 算进去。
+			if fee == 1 && (item.Code == -110 || item.Code == 301 || item.Code == 401 || item.Code == 403) {
+				return "", 0, provider.ErrVIPPermission
+			}
 			return "", 0, nil
 		}
 		if fallback == "" {
@@ -884,10 +897,7 @@ func (p *Provider) TrackDetail(ctx context.Context, id string) (model.Track, err
 	if len(enriched) == 0 {
 		return model.Track{}, fmt.Errorf("netease.TrackDetail(%s): 详情为空", id)
 	}
-	t := enriched[0].toTrack(nil)
-	if len(fees) > 0 {
-		t.Fee = fees[0]
-	}
+	t := enriched[0].toTrack(fees)
 	t.Source = sourceName
 	return t, nil
 }

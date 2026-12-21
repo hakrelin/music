@@ -17,6 +17,7 @@ import (
 	"crypto/md5"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -27,6 +28,7 @@ import (
 	"time"
 
 	"github.com/hakrelin/music/server/internal/model"
+	"github.com/hakrelin/music/server/internal/provider"
 )
 
 const (
@@ -274,6 +276,7 @@ func (p *Provider) UserPlaylists(_ context.Context, _ string) ([]model.Playlist,
 }
 
 type playInfo struct {
+	PayType    int         `json:"pay_type"`
 	ErrCode    int         `json:"errcode"`
 	Error      string      `json:"error"`
 	URL        string      `json:"url"`
@@ -306,26 +309,39 @@ func (p *Provider) Resolve(ctx context.Context, t *model.Track) error {
 	}
 
 	// 已登录（会员/音乐包）时优先走 /v5/url：付费与受限曲目只有这条路能拿到地址。
-	if p.Token() != "" {
+	loggedIn := p.Token() != ""
+	var denied, answered, hqRestricted bool
+	if loggedIn {
 		for _, q := range p.qualityChain() {
-			if u, _, err := p.privilegedURL(ctx, hash, q); err == nil && u != "" {
+			u, _, err := p.privilegedURL(ctx, hash, q)
+			if err == nil && u != "" {
 				t.URL = u
 				p.fillMetaFromPlayInfo(ctx, t, hash)
 				return nil
+			}
+			if errors.Is(err, errNoPrivURL) {
+				answered = true
+				denied = denied || vipDenied(t.Fee, 0, err.Error())
 			}
 		}
 	}
 
 	if hq, ok := p.lookupHQ(hash); ok {
 		// 320k 拿不到不是错误：付费曲目就是这种情况，继续走 128k。
-		if url, err := p.trackerResolve(ctx, hq); err == nil && url != "" {
+		url, err := p.trackerResolve(ctx, hq)
+		if err == nil && url != "" {
 			t.URL = url
 			p.fillMetaFromPlayInfo(ctx, t, hash)
 			return nil
 		}
+		hqRestricted = t.Fee == feeVip && errors.Is(err, errTrackerRestricted)
 	}
 
 	info, err := p.playInfo(ctx, hash)
+	if (err != nil || strings.TrimSpace(info.URL) == "") && (!loggedIn || answered) &&
+		(denied || vipDenied(t.Fee, info.PayType, info.Error) || (hqRestricted && err == nil && info.Error == "")) {
+		return provider.ErrVIPPermission
+	}
 	if err != nil {
 		return err
 	}
@@ -338,6 +354,28 @@ func (p *Provider) Resolve(ctx context.Context, t *model.Track) error {
 	}
 	p.applyPlayInfo(t, info, "")
 	return nil
+}
+
+// 搜索结果可能漏标会员曲。移动端实测返回 pay_type=3、error=需要付费，
+// 与移动端搜索一样按受限曲目处理。已识别的单独购买专辑除外。
+func vipDenied(fee, payType int, msg string) bool {
+	if fee == feePaid || strings.Contains(msg, "购买专辑") || strings.Contains(msg, "数字专辑") {
+		return false
+	}
+	msg = strings.ToLower(msg)
+	for _, marker := range []string{"需要会员", "会员专享", "开通会员", "需要vip", "开通vip", "vip only"} {
+		if strings.Contains(msg, marker) {
+			return true
+		}
+	}
+	if fee == feeVip || feeOfMobile(payType) == feeVip {
+		for _, marker := range []string{"需要付费", "权限不足", "无播放权限", "没有权限", "请登录", "未登录", "token expired", "permission denied"} {
+			if strings.Contains(msg, marker) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // fillMetaFromPlayInfo 只在 tracker 成功时补元数据（时长/歌手/封面），失败忽略。
@@ -459,6 +497,8 @@ func (p *Provider) Lyric(ctx context.Context, id string) (string, error) {
 	return res.Lrc, nil
 }
 
+var errTrackerRestricted = errors.New("酷狗 tracker 没有返回地址（status=2，可能需要会员）")
+
 // trackerResolve 用 tracker 接口按 hash 取指定品质的地址。
 //
 // 免费曲目 query br=hq 就能拿到 320k mp3；付费/会员曲目会返回 status=2 且没有 url，
@@ -490,6 +530,9 @@ func (p *Provider) trackerResolve(ctx context.Context, hash string) (string, err
 	}
 	got := strings.TrimSpace(resp.URL.first())
 	if got == "" {
+		if resp.Status == 2 {
+			return "", errTrackerRestricted
+		}
 		return "", fmt.Errorf("酷狗 tracker 没有返回地址（status=%d，可能需要会员）", resp.Status)
 	}
 	return strings.Replace(got, "http://", "https://", 1), nil
@@ -565,7 +608,7 @@ func (p *Provider) playInfo(ctx context.Context, hash string) (playInfo, error) 
 		return playInfo{}, err
 	}
 	if info.ErrCode != 0 {
-		return playInfo{}, fmt.Errorf("酷狗取址失败 errcode=%d %s", info.ErrCode, info.Error)
+		return info, fmt.Errorf("酷狗取址失败 errcode=%d %s", info.ErrCode, info.Error)
 	}
 	return info, nil
 }

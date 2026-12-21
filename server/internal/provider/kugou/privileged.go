@@ -5,6 +5,7 @@ import (
 	"crypto/md5"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -38,6 +39,9 @@ const (
 	// quality 支持 128 / 320 / flac / high / super 等，这里只用到前三档。
 	defaultQuality = "320"
 )
+
+// 区分上游已回复但拒绝取址和请求失败，避免把临时网络故障报成会员失效。
+var errNoPrivURL = errors.New("酷狗 /v5/url 没有返回地址")
 
 type privURLResp struct {
 	Status    int      `json:"status"`
@@ -119,6 +123,9 @@ func (p *Provider) privilegedURL(ctx context.Context, hash, quality string) (str
 		return "", "", fmt.Errorf("请求酷狗 /v5/url 失败: %w", err)
 	}
 	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return "", "", fmt.Errorf("酷狗 /v5/url HTTP %d", res.StatusCode)
+	}
 
 	var resp privURLResp
 	if err := json.NewDecoder(res.Body).Decode(&resp); err != nil {
@@ -137,7 +144,7 @@ func (p *Provider) privilegedURL(ctx context.Context, hash, quality string) (str
 	if msg == "" {
 		msg = fmt.Sprintf("status=%d error_code=%d", resp.Status, resp.ErrorCode)
 	}
-	return "", "", fmt.Errorf("酷狗 /v5/url 没有返回地址（%s）", msg)
+	return "", "", fmt.Errorf("%w（%s）", errNoPrivURL, msg)
 }
 
 // privSignKey 计算 /v5/url 的 key：md5(hash + 盐 + appid + mid + userid)。

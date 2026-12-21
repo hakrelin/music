@@ -1,0 +1,16 @@
+[Unit]
+Description=Check production NetEase Music login and notify on expiry
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/musicd-netease-alert.sh
+StateDirectory=musicd-netease-alert
+StateDirectoryMode=0700
+TimeoutStartSec=180
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=full
