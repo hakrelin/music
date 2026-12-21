@@ -11,6 +11,8 @@ const props = withDefaults(
 
 /** 统一线性图标。 */
 const paths: Record<string, string> = {
+  feedback: '<path d="M12 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6M9 15l.7-3.4L18 3.3a1.9 1.9 0 0 1 2.7 2.7l-8.3 8.3L9 15ZM16.4 5l2.6 2.6" stroke-linecap="round" stroke-linejoin="round"/>',
+  bug: '<rect x="7" y="7" width="10" height="13" rx="5"/><path d="M9.5 7.5 7 4m7.5 3.5L17 4M7 13h10M4 8l3 2m10 0 3-2M3 14h4m10 0h4M4 20l3.5-3m9 0 3.5 3" stroke-linecap="round"/>',
   play: '<path d="M8 5.4v13.2L19 12 8 5.4Z" fill="currentColor" stroke="none"/>',
   pause: '<path d="M8.5 5.5v13M15.5 5.5v13" stroke-linecap="round"/>',
   next: '<path d="M6 6.2v11.6L15 12 6 6.2Z" fill="currentColor" stroke="none"/><path d="M18.5 5.5v13" stroke-linecap="round"/>',

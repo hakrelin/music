@@ -1,0 +1,16 @@
+[Unit]
+Description=Email notification for music feedback (%i)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/musicd-feedback-alert.sh %i
+StateDirectory=musicd-feedback-alert-%i
+StateDirectoryMode=0700
+UMask=0077
+TimeoutStartSec=90
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=full

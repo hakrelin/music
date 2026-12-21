@@ -58,6 +58,7 @@ type Server struct {
 	adminQRs      map[string]*adminQR // 由 cfgMu 保护
 	wyRenew       renewalState        // 由 cfgMu 保护
 	wyWake        chan struct{}
+	feedback      feedbackInbox
 }
 
 // Options 构造 Server。
@@ -129,6 +130,7 @@ func New(opts Options) *Server {
 		static:        webui.FS(),
 		adminSessions: make(map[string]time.Time),
 		loginFails:    make(map[string]loginAttempts),
+		feedback:      newFeedbackInbox(opts.Config.DataDir),
 		adminQRs:      make(map[string]*adminQR),
 	}
 }
@@ -143,6 +145,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/rooms", s.handleCreateRoom)
 	mux.HandleFunc("POST /api/rooms/{id}/auth", s.handleRoomAuth)
 	mux.HandleFunc("GET /api/ws", s.hub.ServeWS)
+	mux.HandleFunc("POST /api/feedback", s.handleFeedback)
+	mux.HandleFunc("GET /api/admin/feedback", s.requireAdmin(s.listFeedback))
+	mux.HandleFunc("DELETE /api/admin/feedback/{id}", s.requireAdmin(s.deleteFeedback))
 
 	// 音频回退 / 对象存储缓存 / B 站纯音频透传代理。
 	mux.HandleFunc("POST /api/playback/report", s.handlePlaybackReport)
@@ -179,8 +184,8 @@ func (s *Server) Handler() http.Handler {
 func withCommonHeaders(next http.Handler) http.Handler {
 	var origins http.CrossOriginProtection
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, "/api/admin/") && origins.Check(r) != nil {
-			writeError(w, http.StatusForbidden, "cross_origin", "管理操作必须来自本站")
+		if (strings.HasPrefix(r.URL.Path, "/api/admin/") || r.URL.Path == "/api/feedback") && origins.Check(r) != nil {
+			writeError(w, http.StatusForbidden, "cross_origin", "请从本站提交请求")
 			return
 		}
 		w.Header().Set("X-Content-Type-Options", "nosniff")

@@ -43,6 +43,7 @@ export default defineConfig({
         MUSIC_ROOT_PASSWORD: 'test-room-owner',
         MUSIC_ADMIN_PASSWORD: 'test-room-admin',
         MUSIC_SECRETS_FILE: e2eSecretsFile,
+        MUSIC_DATA_DIR: path.join(os.tmpdir(), `music-e2e-data-${process.pid}`),
       },
     },
     {

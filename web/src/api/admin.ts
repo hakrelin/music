@@ -1,4 +1,5 @@
 import { ApiError } from '@/api/http';
+import type { FeedbackEntry } from '@/api/feedback';
 import type {
   AdminConfigSnapshot,
   AdminSessionInfo,
@@ -47,6 +48,10 @@ export interface SaveStorageAccountBody {
 }
 
 export const adminApi = {
+  feedback: (offset = 0) =>
+    adminFetch<{ items: FeedbackEntry[]; total: number }>(`/feedback?offset=${offset}`),
+  deleteFeedback: (id: string) =>
+    adminFetch<{ ok: true }>(`/feedback/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   session: () => adminFetch<AdminSessionInfo>('/session'),
   login: (password: string) =>
     adminFetch<{ ok: boolean }>('/login', {

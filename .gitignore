@@ -19,6 +19,8 @@ server/config.local.*.json
 server/secrets.local.json
 secrets.local.json
 secrets.json
+/feedback/
+/server/feedback/
 
 # 系统
 .DS_Store

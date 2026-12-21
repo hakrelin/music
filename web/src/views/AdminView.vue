@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { adminApi, type SaveStorageAccountBody } from '@/api/admin';
 import BrandMark from '@/components/BrandMark.vue';
+import FeedbackInbox from '@/components/FeedbackInbox.vue';
 import Icon from '@/components/Icon.vue';
 import SiteFooter from '@/components/SiteFooter.vue';
 import { useUiStore } from '@/stores/ui';
@@ -703,6 +704,8 @@ onBeforeUnmount(() => {
             当前检测到环境变量覆盖：<code>{{ cfg.envOverrides.join(', ') }}</code>（环境变量优先级高于配置文件，重启后会以环境变量为准）。
           </p>
         </section>
+
+        <FeedbackInbox class="card" />
 
         <!-- 音乐平台账号：网易云 & B站 -->
         <div v-if="cfg" class="grid-two">

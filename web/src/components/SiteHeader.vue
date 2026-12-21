@@ -4,6 +4,7 @@ import { useRoomStore } from '@/stores/room';
 import BrandMark from './BrandMark.vue';
 import Icon from './Icon.vue';
 import AppDialog from './AppDialog.vue';
+import FeedbackButton from './FeedbackButton.vue';
 withDefaults(defineProps<{ compact?: boolean }>(), { compact: false });
 defineEmits<{ create: [] }>();
 const room = useRoomStore();
@@ -32,6 +33,7 @@ function save() {
       ><a href="https://tea-kompeito.com" target="_blank" rel="noreferrer">汉化组 <span>↗</span></a>
     </nav>
     <div class="header-actions">
+      <FeedbackButton />
       <button class="nickname" @click="edit">
         <span class="avatar">{{ room.nick.slice(0, 1) }}</span
         ><span>{{ room.nick }}</span
@@ -132,6 +134,12 @@ nav a span {
   font-size: 12px;
   color: var(--ink-soft);
 }
+.nickname > span:nth-child(2) {
+  max-width: 10em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .avatar {
   display: grid;
   place-items: center;
@@ -169,13 +177,24 @@ nav a span {
   width: 30px;
   height: 30px;
 }
-@media (max-width: 900px) {
+@media (max-width: 980px) {
   .site-header {
     padding: 0 24px;
     gap: 30px;
   }
   .header-actions {
     gap: 12px;
+  }
+}
+@media (max-width: 850px) {
+  .nickname > span:not(.avatar),
+  .nickname > .icon {
+    display: none;
+  }
+}
+@media (max-width: 700px) {
+  nav {
+    display: none;
   }
 }
 @media (max-width: 600px) {
@@ -198,9 +217,6 @@ nav a span {
   .brand small i {
     display: none;
   }
-  nav {
-    display: none;
-  }
   .header-actions > .btn {
     width: 36px;
     min-height: 36px;
@@ -209,12 +225,20 @@ nav a span {
   .header-actions > .btn span {
     display: none;
   }
-  .nickname > span:not(.avatar),
-  .nickname > .icon {
-    display: none;
-  }
   .header-actions {
     gap: 8px;
+  }
+}
+@media (max-width: 360px) {
+  .site-header {
+    padding: 0 10px;
+    gap: 4px;
+  }
+  .brand, .header-actions {
+    gap: 5px;
+  }
+  .brand b, .compact .brand b {
+    font-size: 15px;
   }
 }
 </style>
