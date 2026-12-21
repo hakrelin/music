@@ -88,6 +88,7 @@ type Provider struct {
 	token    string
 	userID   string
 	mid      string
+	profile  Profile // 与登录会话一起由 hqMu 保护
 }
 
 // New 构造酷狗音源。

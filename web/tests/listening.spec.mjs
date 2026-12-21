@@ -828,7 +828,13 @@ test('搜索面板支持切换哔哩哔哩音源，默认要求登录态提示�
 test('酷狗账号栏支持检测、取消扫码和扫码后更新账号', async ({ page }) => {
   let loggedIn = false;
   let verified = true;
-  await page.route('**/api/admin/kugou/status', route => route.fulfill({ json: {
+  const avatar = 'https://imge.kugou.com/test-avatar.jpg';
+  await page.route(avatar, route => route.fulfill({
+    contentType: 'image/svg+xml',
+    body: '<svg xmlns="http://www.w3.org/2000/svg" width="165" height="165"><circle cx="82" cy="82" r="80" fill="green"/></svg>',
+  }));
+  await page.route('**/api/admin/kugou/status*', route => route.fulfill({ json: {
+    nickname: loggedIn ? '测试听众' : '', avatar: loggedIn ? avatar : '',
     enabled: true, loggedIn, quality: '320', userId: loggedIn ? '12345678' : '', mid: '123456789012',
     memberships: loggedIn && verified ? [{ name: '音乐包', expires: '2030-06-30 12:30:00' }] : null,
     message: !loggedIn ? '免费曲目' : verified ? '免费曲目、音乐包覆盖的曲目及已购内容' : '暂时无法核实会员权益，请重新检测',
@@ -853,6 +859,13 @@ test('酷狗账号栏支持检测、取消扫码和扫码后更新账号', async
   await expect(card.getByAltText('酷狗登录二维码')).toHaveCount(0);
   await scan.click();
   await expect(card.locator('.acct-info')).toContainText('测试听众');
+  const photo = card.locator('img.acct-avatar');
+  await expect(photo).toHaveAttribute('src', avatar);
+  await photo.evaluate(img => img.decode());
+  await page.reload();
+  await expect(card.locator('.acct-info')).toContainText('测试听众');
+  await expect(photo).toHaveAttribute('src', avatar);
+  await photo.evaluate(img => img.decode());
   await expect(card.locator('.tag')).toHaveText('已登录');
   const check = card.locator('.status-row').getByRole('button', { name: '检测登录态' });
   await check.click();
@@ -871,6 +884,11 @@ test('酷狗账号栏支持检测、取消扫码和扫码后更新账号', async
   await expect(card.locator('.tag')).toHaveText('待核实');
   await expect(rights).not.toContainText('音乐包');
   await expect(rights).not.toContainText('普通账号');
+  await page.route(avatar, route => route.abort());
+  await page.reload();
+  await expect(card.locator('.acct-info')).toContainText('测试听众');
+  await expect(card.locator('span.kugou-avatar')).toBeVisible();
+  await expect(photo).toHaveCount(0);
 });
 
 test('网易云续期默认关闭，手动开启后显示结果并允许关闭', async ({ page }) => {

@@ -189,6 +189,10 @@ func (p *Provider) collectionPage(ctx context.Context, gid string, begin int) (c
 
 // androidSign 计算酷狗 Android 版签名：md5(SALT + 排序后的 k=v + SALT)。
 func androidSign(params map[string]string) string {
+	return androidSignBody(params, nil)
+}
+
+func androidSignBody(params map[string]string, body []byte) string {
 	keys := make([]string, 0, len(params))
 	for k := range params {
 		if k == "signature" {
@@ -204,6 +208,7 @@ func androidSign(params map[string]string) string {
 		b.WriteString("=")
 		b.WriteString(params[k])
 	}
+	b.Write(body)
 	b.WriteString(gatewaySalt)
 	sum := md5.Sum([]byte(b.String()))
 	return hex.EncodeToString(sum[:])

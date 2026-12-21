@@ -51,7 +51,7 @@ let biliQRRequest: AbortController | undefined;
 /* ——— 酷狗状态 & 扫码 ——— */
 const kugouStatus = ref<import('@/api/admin').KugouStatus | null>(null);
 const kugouStatusLoading = ref(false);
-const kugouProfile = ref<{ userId: string; nickname: string } | null>(null);
+const kugouAvatarFailed = ref(false);
 const kugouQuality = computed(() => {
   const quality = kugouStatus.value?.quality?.trim() || '320';
   return quality.toLowerCase() === 'flac' ? 'FLAC' : `${quality} kbps`;
@@ -76,12 +76,15 @@ function stopKugouPoll() {
   kugouQRRequest = undefined;
 }
 
-async function refreshKugouStatus() {
+async function refreshKugouStatus(refresh = false) {
   const request = ++kugouStatusRequest;
   kugouStatusLoading.value = true;
   try {
-    const status = await adminApi.kugouStatus();
-    if (request === kugouStatusRequest) kugouStatus.value = status;
+    const status = await adminApi.kugouStatus(refresh);
+    if (request === kugouStatusRequest) {
+      kugouAvatarFailed.value = false;
+      kugouStatus.value = status;
+    }
   } catch (e) {
     if (request !== kugouStatusRequest) return;
     kugouStatus.value = null;
@@ -121,7 +124,6 @@ async function pollKugouQR(key: string, request: AbortController) {
     if (res.status === 4) {
       stopKugouPoll();
       kugouQRState.value = 'confirmed';
-      kugouProfile.value = res.userId && res.nickname ? { userId: res.userId, nickname: res.nickname } : null;
       kugouQRHint.value = '';
       kugouQR.value = null;
       if (res.config) applyConfig(res.config);
@@ -276,7 +278,6 @@ async function logout() {
   stopKugouPoll();
   kugouQR.value = null;
   kugouQRHint.value = '';
-  kugouProfile.value = null;
   kugouStatusRequest++;
   kugouStatusLoading.value = false;
   kugouStatus.value = null;
@@ -960,13 +961,20 @@ onBeforeUnmount(() => {
             <div class="status-box">
               <div class="status-row">
                 <div class="acct-info" aria-live="polite">
-                  <span class="acct-avatar kugou-avatar" aria-hidden="true">
+                  <img
+                    v-if="kugouStatus?.loggedIn && kugouStatus.avatar && !kugouAvatarFailed"
+                    :key="kugouStatus.userId"
+                    :src="kugouStatus.avatar"
+                    class="acct-avatar kugou-avatar"
+                    alt=""
+                    referrerpolicy="no-referrer"
+                    @error="kugouAvatarFailed = true"
+                  />
+                  <span v-else class="acct-avatar kugou-avatar" aria-hidden="true">
                     <Icon name="music" :size="20" />
                   </span>
                   <div v-if="kugouStatus?.loggedIn">
-                    <b>
-                      {{ kugouProfile && kugouProfile.userId === kugouStatus.userId ? kugouProfile.nickname : '酷狗用户' }}
-                    </b>
+                    <b>{{ kugouStatus.nickname || '酷狗用户' }}</b>
                     <small class="kugou-ids">
                       <span v-if="kugouStatus.userId">UID {{ kugouStatus.userId }}</span>
                       <span v-if="kugouStatus.mid">MID {{ kugouStatus.mid.slice(0, 12) }}</span>
@@ -984,7 +992,7 @@ onBeforeUnmount(() => {
                   class="btn btn-ghost btn-sm"
                   type="button"
                   :disabled="kugouStatusLoading"
-                  @click="refreshKugouStatus"
+                  @click="refreshKugouStatus(true)"
                 >
                   {{ kugouStatusLoading ? '检测中…' : '检测登录态' }}
                 </button>

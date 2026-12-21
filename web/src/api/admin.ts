@@ -126,7 +126,7 @@ export const adminApi = {
       signal,
     }),
 
-  kugouStatus: () => adminFetch<KugouStatus>('/kugou/status'),
+  kugouStatus: (refresh = false) => adminFetch<KugouStatus>(refresh ? '/kugou/status?refresh=1' : '/kugou/status'),
   kugouQRCreate: (signal: AbortSignal) =>
     adminFetch<QRCreateResp>('/kugou/qr/create', { method: 'POST', body: '{}', signal }),
   kugouQRPoll: (key: string, signal: AbortSignal) =>
@@ -139,6 +139,8 @@ export const adminApi = {
 
 /** 酷狗登录态（后台展示用）。 */
 export interface KugouStatus {
+  nickname?: string;
+  avatar?: string;
   configured: boolean;
   enabled: boolean;
   loggedIn: boolean;

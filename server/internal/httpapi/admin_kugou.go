@@ -26,6 +26,8 @@ type kugouStatusOut struct {
 	Enabled     bool               `json:"enabled"`
 	LoggedIn    bool               `json:"loggedIn"`
 	UserID      string             `json:"userId,omitempty"`
+	Nickname    string             `json:"nickname,omitempty"`
+	Avatar      string             `json:"avatar,omitempty"`
 	MID         string             `json:"mid,omitempty"`
 	Quality     string             `json:"quality,omitempty"`
 	Memberships []kugou.Membership `json:"memberships"`
@@ -43,13 +45,23 @@ func (s *Server) handleAdminKugouStatus(w http.ResponseWriter, r *http.Request) 
 		out.MID = s.kugou.MID()
 		out.LoggedIn = s.kugou.Token() != ""
 	}
+	if out.LoggedIn {
+		ctx, cancel := context.WithTimeout(r.Context(), 6*time.Second)
+		defer cancel()
+		uid := out.UserID
+		refresh := r.URL.Query().Get("refresh") == "1"
+		profiles := make(chan kugou.Profile, 1)
+		go func() { profiles <- s.kugou.AccountProfile(ctx, uid, refresh) }()
+		if out.Enabled {
+			out.Memberships = s.kugou.Memberships(ctx, uid)
+		}
+		profile := <-profiles
+		out.Nickname, out.Avatar = profile.Nickname, profile.Avatar
+	}
 	switch {
 	case !out.Enabled:
 		out.Message = "酷狗音源已关闭"
 	case out.LoggedIn:
-		ctx, cancel := context.WithTimeout(r.Context(), 6*time.Second)
-		defer cancel()
-		out.Memberships = s.kugou.Memberships(ctx, out.UserID)
 		switch {
 		case out.Memberships == nil:
 			out.Message = "暂时无法核实会员权益，请重新检测"

@@ -56,6 +56,9 @@ type QRStatus struct {
 func (p *Provider) SetAuth(token, userID, mid string) {
 	p.hqMu.Lock()
 	defer p.hqMu.Unlock()
+	if p.userID != strings.TrimSpace(userID) || p.token != strings.TrimSpace(token) {
+		p.profile = Profile{}
+	}
 	p.token = strings.TrimSpace(token)
 	p.userID = strings.TrimSpace(userID)
 	if m := strings.TrimSpace(mid); m != "" {
@@ -143,6 +146,7 @@ func (p *Provider) QRPoll(ctx context.Context, key string) (QRStatus, error) {
 			UserID   any    `json:"userid"`
 			Nickname string `json:"nickname"`
 			Username string `json:"username"`
+			Pic      string `json:"pic"`
 		} `json:"data"`
 	}
 	if err := p.loginGET(ctx, "/v2/get_userinfo_qrcode", params, &resp); err != nil {
@@ -156,6 +160,7 @@ func (p *Provider) QRPoll(ctx context.Context, key string) (QRStatus, error) {
 	}
 	if resp.Data.Status == 4 && out.Token != "" {
 		p.SetAuth(out.Token, out.UserID, "")
+		p.rememberProfile(out.Token, out.UserID, Profile{Nickname: out.Nickname, Avatar: avatarURL(resp.Data.Pic)})
 	}
 	return out, nil
 }
