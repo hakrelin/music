@@ -144,7 +144,7 @@ func (r *Room) join(c *Client, pwd, nick string) error {
 	if _, ok := r.clients[c]; ok {
 		return nil
 	}
-	c.nick = r.uniqueNickLocked(nick)
+	c.nick = r.uniqueNickLocked(nick, c)
 	c.role = "user"
 	r.clients[c] = struct{}{}
 	r.emptySince = time.Time{}
@@ -153,13 +153,15 @@ func (r *Room) join(c *Client, pwd, nick string) error {
 }
 
 // uniqueNickLocked 生成房间内唯一的昵称：重名时追加 #2、#3……（总长 ≤16 字）。
-func (r *Room) uniqueNickLocked(base string) string {
+func (r *Room) uniqueNickLocked(base string, self *Client) string {
 	if base == "" {
 		base = "游客"
 	}
 	used := make(map[string]bool, len(r.clients))
 	for c := range r.clients {
-		used[c.nick] = true
+		if c != self {
+			used[c.nick] = true
+		}
 	}
 	if !used[base] {
 		return base
@@ -678,6 +680,7 @@ func pickRadioBatch(pool []model.Track, existing map[string]bool, lastID string,
 		existing[key] = true
 		t.URL = ""
 		t.Nick = ""
+		t.PickerSession = ""
 		t.Likes = 0
 		t.QueueID = crand.Text()
 		picked = append(picked, t)
@@ -736,6 +739,7 @@ func (r *Room) pick(c *Client, t model.Track) (string, string) {
 	}
 	t.QueueID = crand.Text()
 	t.Nick = c.nick
+	t.PickerSession = c.session
 	t.Likes = 0
 	t.URL = ""
 	r.queue = append(r.queue, t)
@@ -773,7 +777,7 @@ func (r *Room) removeTrack(c *Client, id string) (string, string) {
 		r.mu.Unlock()
 		return "not_found", "队列里没有这首"
 	}
-	if !c.isAdmin() && r.queue[idx].Nick != c.nick {
+	if !c.isAdmin() && (c.session == "" || r.queue[idx].PickerSession != c.session) {
 		r.mu.Unlock()
 		return "forbidden", "只能删除自己点的歌"
 	}
@@ -1005,6 +1009,11 @@ func (r *Room) chatSticker(c *Client, url string) (string, string) {
 
 // appendChat 统一处理历史裁剪与广播。
 func (r *Room) appendChat(c *Client, content string, images []string) (string, string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed {
+		return "room_not_found", "房间不存在"
+	}
 	msg := model.ChatMsg{
 		Type:    "chat",
 		Nick:    c.nick,
@@ -1013,17 +1022,11 @@ func (r *Room) appendChat(c *Client, content string, images []string) (string, s
 		TS:      r.hub.Now(),
 		Session: c.session,
 	}
-	r.mu.Lock()
-	if r.closed {
-		r.mu.Unlock()
-		return "room_not_found", "房间不存在"
-	}
 	r.messages = append(r.messages, msg)
 	if len(r.messages) > chatHistoryLimit {
 		r.messages = r.messages[len(r.messages)-chatHistoryLimit:]
 	}
 	r.broadcastLocked(mustJSON(chatOut{T: "chat", Msg: msg}))
-	r.mu.Unlock()
 	return "", ""
 }
 

@@ -16,6 +16,8 @@ type Track struct {
 	URL         string `json:"url"`
 	Nick        string `json:"nick,omitempty"`  // 点歌人
 	Likes       int    `json:"likes,omitempty"` // 点赞数
+	// 昵称只记录点歌时的署名。删除权限绑定到点歌的连接，改名不转移权限。
+	PickerSession string `json:"-"`
 	// Lyric 只在「当前播放」的曲目上填充（快照/current 消息），队列里的其它曲目为空。
 	Lyric string `json:"lyric,omitempty"`
 	// LyricTrans 是歌词翻译（与 Lyric 同一套时间轴，可能为空）。

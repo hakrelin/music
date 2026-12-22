@@ -9,6 +9,15 @@ export interface Toast {
 }
 
 let seq = 0;
+const GUIDE_KEY = 'yue.guideSeen';
+
+function hasSeenGuide() {
+  try {
+    return localStorage.getItem(GUIDE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
 
 type RoomDisplay = 'coverVisible' | 'queueVisible' | 'chatVisible';
 const DEFAULT_DISPLAY: Record<RoomDisplay, boolean> = {
@@ -30,11 +39,20 @@ function savedDisplay(key: RoomDisplay): boolean {
 export const useUiStore = defineStore('ui', {
   state: () => ({
     toasts: [] as Toast[],
+    guideSeen: hasSeenGuide(),
     coverVisible: savedDisplay('coverVisible'),
     queueVisible: savedDisplay('queueVisible'),
     chatVisible: savedDisplay('chatVisible'),
   }),
   actions: {
+    dismissGuide() {
+      this.guideSeen = true;
+      try {
+        localStorage.setItem(GUIDE_KEY, '1');
+      } catch {
+        // 禁用本地存储时，仍可在本次浏览期间记住选择。
+      }
+    },
     toggleRoomDisplay(key: RoomDisplay) {
       this[key] = !this[key];
       try {

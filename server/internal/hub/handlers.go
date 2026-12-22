@@ -20,6 +20,9 @@ func (c *Client) handle(m *inMsg) {
 	case "hello":
 		// 重复 hello：连接已经建立，忽略。
 
+	case "nick.set":
+		c.handleNick(m)
+
 	case "chat":
 		c.handleChat(m)
 
@@ -142,6 +145,28 @@ func (c *Client) reply(code, msg, req string) {
 		return
 	}
 	c.sendErrorCode(code, msg, req)
+}
+
+func (c *Client) handleNick(m *inMsg) {
+	nick := sanitizeNick(m.Nick)
+	if nick == "" {
+		c.sendErrorCode("bad_request", "昵称不能为空", m.Req)
+		return
+	}
+	r := c.room
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, ok := r.clients[c]; !ok || r.closed {
+		c.sendErrorCode("room_not_found", "已离开房间", m.Req)
+		return
+	}
+	actual := r.uniqueNickLocked(nick, c)
+	changed := actual != c.nick
+	c.nick = actual
+	c.sendJSON(map[string]string{"t": "nick.set", "req": m.Req, "nick": actual})
+	if changed {
+		r.broadcastLocked(r.presencePayloadLocked())
+	}
 }
 
 func (c *Client) handleChat(m *inMsg) {

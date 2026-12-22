@@ -119,6 +119,7 @@ music/
 
 ```jsonc
 {"t":"hello","nick":"游客1024","pwd":"房间密码或空"}
+{"t":"nick.set","nick":"新昵称","req":"r1"}                        // 原连接改名，返回 {t:"nick.set",req,nick}，变更后广播 presence
 {"t":"ping"}
 {"t":"chat","content":"晚上好"}
 {"t":"chat","sticker":"3f9c2a7b5d1e0c44"}                            // 发一张表情包：服务端按 ID 校验后把 URL 写进消息
@@ -171,7 +172,7 @@ music/
 - 队列/当前播放/在线人数的任何变化都必须广播；`current` 与 `queue` 一起变化时先 `current` 后 `queue` 或反之都可，前端以最后一条为准。
 - 服务器时间基准：`hello.now` / `pong.now` 用于估算客户端时钟偏移。
 - 断线重连：客户端带 `room` 重新连，服务器补发 `hello/state/snapshot`，前端无缝恢复。
-- 昵称持久化在客户端 localStorage（`yue.nick`），连接时通过 `hello.nick` 带上；服务器做 1–16 字裁剪与去重后缀。
+- 昵称持久化在客户端 localStorage（`yue.nick`），连接时通过 `hello.nick` 带上。服务器做 1–16 字裁剪与去重后缀。房间内改名保留会话、角色、投票和播放状态。聊天与点歌保留当时的署名，普通用户删歌按点歌会话校验。
 
 ## 5. 音乐源 Provider 接口（Go）
 

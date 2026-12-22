@@ -1,23 +1,47 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useRoomStore } from '@/stores/room';
+import { useUiStore } from '@/stores/ui';
 import BrandMark from './BrandMark.vue';
 import Icon from './Icon.vue';
 import AppDialog from './AppDialog.vue';
 import FeedbackButton from './FeedbackButton.vue';
-withDefaults(defineProps<{ compact?: boolean }>(), { compact: false });
+import ListeningGuide from './ListeningGuide.vue';
+const props = withDefaults(defineProps<{ compact?: boolean }>(), { compact: false });
 defineEmits<{ create: [] }>();
 const room = useRoomStore();
-const editing = ref(false);
+const ui = useUiStore();
+const displayNick = computed(() => room.self?.nick || room.nick);
+const panel = ref<'nick' | 'guide' | null>(null);
+const saving = ref(false);
 const nick = ref('');
-function edit() {
-  nick.value = room.nick;
-  editing.value = true;
+function openPanel(view: 'nick' | 'guide') {
+  if (!panel.value) nick.value = displayNick.value;
+  panel.value = view;
 }
-function save() {
-  room.setNick(nick.value);
-  if (room.joined) room.connect(room.roomId, room.pwd);
-  editing.value = false;
+function closePanel() {
+  if (panel.value === 'guide') ui.dismissGuide();
+  panel.value = null;
+}
+// 邀请链接可能先要求输入房间密码，等入房后再显示引导。
+watch(
+  () => !props.compact || room.joined,
+  (ready) => {
+    if (ready && !ui.guideSeen) openPanel('guide');
+  },
+  { immediate: true },
+);
+async function save() {
+  if (saving.value) return;
+  saving.value = true;
+  try {
+    await room.setNick(nick.value);
+    closePanel();
+  } catch (e) {
+    ui.error(e instanceof Error ? e.message : '修改昵称失败');
+  } finally {
+    saving.value = false;
+  }
 }
 </script>
 <template>
@@ -34,25 +58,44 @@ function save() {
     </nav>
     <div class="header-actions">
       <FeedbackButton />
-      <button class="nickname" @click="edit">
-        <span class="avatar">{{ room.nick.slice(0, 1) }}</span
-        ><span>{{ room.nick }}</span
+      <button class="nickname" :aria-label="`修改昵称，当前是${displayNick}`" @click="openPanel('nick')">
+        <span class="avatar">{{ Array.from(displayNick)[0] }}</span
+        ><span>{{ displayNick }}</span
         ><Icon name="chevron" :size="14" /></button
       ><button v-if="!compact" class="btn btn-primary" @click="$emit('create')">
         <Icon name="plus" :size="16" /><span>创建房间</span></button
       ><slot />
     </div>
   </header>
-  <AppDialog :open="editing" title="怎么称呼你？" @close="editing = false"
-    ><form class="nickname-form" @submit.prevent="save">
+  <AppDialog
+    :open="panel !== null"
+    :title="panel === 'guide' ? '一起来听歌吧' : '怎么称呼你？'"
+    @close="closePanel"
+  >
+    <template v-if="panel === 'guide'" #title-icon><BrandMark :size="30" /></template>
+    <ListeningGuide
+      v-if="panel === 'guide'"
+      v-model="nick"
+      :in-room="compact"
+      :saving="saving"
+      :changed="nick.trim() !== displayNick"
+      @save="save"
+      @skip="closePanel"
+    />
+    <form v-else class="nickname-form" @submit.prevent="save">
       <label class="field"
         ><span>昵称</span
         ><input v-model="nick" class="input" maxlength="16" required placeholder="输入你的昵称"
       /></label>
-      <p>昵称会用于所有房间，保存后会重新加入当前房间。</p>
-      <button class="btn btn-primary" type="submit">保存</button>
-    </form></AppDialog
-  >
+      <p>昵称会用于所有房间。修改昵称不会打断播放。</p>
+      <div class="nickname-actions">
+        <button type="button" class="guide-link" :disabled="saving" @click="openPanel('guide')">
+          <Icon name="info" :size="16" />新手引导
+        </button>
+        <button class="btn btn-primary" type="submit" :disabled="saving || !nick.trim()">保存</button>
+      </div>
+    </form>
+  </AppDialog>
 </template>
 <style scoped>
 .site-header {
@@ -158,8 +201,18 @@ nav a span {
   color: var(--muted);
   font-size: 12px;
 }
-.nickname-form .btn {
-  justify-self: end;
+.nickname-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.guide-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 42px;
+  color: var(--green);
+  font-size: 13px;
 }
 .site-header.compact {
   height: 56px;

@@ -50,7 +50,7 @@ type Client struct {
 	conn *websocket.Conn
 
 	session string
-	nick    string
+	nick    string // 入房后由 room.mu 保护
 	role    string // user | admin | root
 	remote  string
 
@@ -154,6 +154,7 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 	// 3) 前三条消息
 	room.mu.Lock()
 	hello := room.helloPayloadLocked(c)
+	joinedNick := c.nick
 	state := room.statePayloadLocked()
 	snapshot := room.snapshotPayloadLocked()
 	room.mu.Unlock()
@@ -168,7 +169,7 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 	// 4) 通知其他人（新客户端已经拿到 snapshot，此时再发 presence 不会乱序）
 	room.broadcastPresence()
 	room.broadcastQueue()
-	h.log.Info("WS 已连接", "room", room.id, "session", c.session, "nick", c.nick, "remote", c.remote)
+	h.log.Info("WS 已连接", "room", room.id, "session", c.session, "nick", joinedNick, "remote", c.remote)
 
 	// 如果房间还没开始播放（比如刚启动的电台房），顺手催一下。
 	go room.start()

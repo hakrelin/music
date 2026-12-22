@@ -57,9 +57,13 @@ export const usePlayerStore = defineStore('player', {
     time: 0,
     duration: 0,
     volume: (() => {
-      const saved = localStorage.getItem(STORE_VOLUME);
-      const raw = saved === null ? NaN : Number(saved);
-      return Number.isFinite(raw) && raw >= 0 ? Math.min(1, raw) : 0.7;
+      try {
+        const saved = localStorage.getItem(STORE_VOLUME);
+        const raw = saved === null ? NaN : Number(saved);
+        return Number.isFinite(raw) && raw >= 0 ? Math.min(1, raw) : 0.7;
+      } catch {
+        return 0.7;
+      }
     })(),
     muted: false,
     interrupted: false,
@@ -496,7 +500,11 @@ export const usePlayerStore = defineStore('player', {
     setVolume(v: number) {
       this.volume = Math.max(0, Math.min(1, v));
       audio.volume = this.volume;
-      localStorage.setItem(STORE_VOLUME, String(this.volume));
+      try {
+        localStorage.setItem(STORE_VOLUME, String(this.volume));
+      } catch {
+        // 禁用存储时，音量仍在当前页面生效。
+      }
       if (this.volume > 0 && this.muted) this.toggleMute();
     },
     toggleMute() {

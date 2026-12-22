@@ -1,4 +1,7 @@
 import { test, expect } from '@playwright/test';
+import { returningListener } from './returning-listener.mjs';
+
+test.beforeEach(({ context }) => returningListener(context));
 
 test('大厅提交反馈、管理员查看和删除', async ({ page }, testInfo) => {
   await page.goto('/');

@@ -119,7 +119,11 @@ function color(name: string) {
       <p v-if="!room.chat.length" class="empty">还没有人说话，打个招呼吧。</p>
       <template v-for="(m, i) in room.chat" :key="m.ts + '-' + i"
         ><p v-if="m.type === 'notice' || m.type === 'system'" class="notice">{{ m.content }}</p>
-        <div v-else class="message" :class="{ self: m.nick === room.nick }">
+        <div
+          v-else
+          class="message"
+          :class="{ self: m.session ? m.session === room.self?.session : m.nick === room.nick }"
+        >
           <span class="chat-avatar" :class="color(m.nick)">{{ m.nick.slice(0, 1) }}</span>
           <div class="message-main">
             <div class="message-meta">

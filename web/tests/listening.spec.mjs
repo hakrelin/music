@@ -1,4 +1,8 @@
 import { test, expect } from '@playwright/test';
+import { returningListener } from './returning-listener.mjs';
+
+test.beforeEach(({ context }) => returningListener(context));
+
 async function create(request, name = '测试房间', password = '') {
   const response = await request.post('/api/rooms', {
     data: { name: name + ' ' + Date.now(), desc: '浏览器集成测试', needPwd: !!password, password },
@@ -94,6 +98,7 @@ test('两个独立客户端同步歌曲、聊天和投票切歌', async ({ page,
   await page.keyboard.press('Escape');
   await expect(page.locator('.song-info h1')).toHaveText('恋之瞳');
   const otherContext = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
+  await returningListener(otherContext);
   const other = await otherContext.newPage();
   await observeAudio(other);
   await other.goto(page.url());
@@ -117,6 +122,47 @@ test('两个独立客户端同步歌曲、聊天和投票切歌', async ({ page,
   await expect(page.locator('.song-info h1')).toHaveText(nextName);
   await expect(other.locator('.song-info h1')).toHaveText(nextName);
   await otherContext.close();
+});
+test('播放和暂停时改昵称都保留同一会话和音频进度', async ({ page, request }) => {
+  const sockets = [];
+  page.on('websocket', (ws) => {
+    if (ws.url().includes('/api/ws?')) sockets.push(ws);
+  });
+  await observeAudio(page);
+  await joined(page, await create(request));
+  await search(page);
+  await page.locator('.track').first().getByRole('button', { name: '点歌', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await ensurePlaying(page);
+  await expect.poll(() => page.evaluate(() => window.__testAudio.currentTime)).toBeGreaterThan(2);
+  const start = await page.evaluate(() => {
+    const audio = window.__testAudio;
+    window.__resets = 0;
+    audio.addEventListener('emptied', () => window.__resets++);
+    return audio.currentTime;
+  });
+  async function rename(nick) {
+    await page.locator('.nickname').click();
+    await page.getByPlaceholder('输入你的昵称').fill(nick);
+    await page.locator('.nickname-form').getByRole('button', { name: '保存' }).click();
+    await expect(page.locator('.nickname-form')).not.toBeVisible();
+    await expect(page.locator('.m-chip').filter({ hasText: nick })).toHaveCount(1);
+    expect(sockets).toHaveLength(1);
+    expect(await page.evaluate(() => window.__resets)).toBe(0);
+  }
+  await rename('听众甲');
+  expect(await page.evaluate(() => window.__testAudio.currentTime)).toBeGreaterThan(start);
+  await page.setViewportSize({ width: 390, height: 720 });
+  await rename('手机听众');
+  expect(await page.evaluate(() => window.__testAudio.paused)).toBe(false);
+  const paused = await page.evaluate(() => {
+    window.__testAudio.pause();
+    return window.__testAudio.currentTime;
+  });
+  await rename('听众乙');
+  expect(await page.evaluate(() => window.__testAudio.paused)).toBe(true);
+  expect(await page.evaluate(() => window.__testAudio.currentTime)).toBeCloseTo(paused, 1);
+  expect(await page.evaluate(() => localStorage.getItem('yue.nick'))).toBe('听众乙');
 });
 test.describe('手机表情包', () => {
   test.use({ hasTouch: true, viewport: { width: 360, height: 622 } });
@@ -299,6 +345,7 @@ test('搜索弹窗锁定焦点并支持 Escape，设置认证及清空待播生�
   await page.getByRole('button', { name: /游客/ }).click();
   await page.getByPlaceholder('输入你的昵称').fill('修嵌测试员');
   await page.getByRole('button', { name: '保存', exact: true }).click();
+  await expect(page.locator('.m-chip.root')).toHaveText('修嵌测试员');
   await expect(page.locator('.room-gate')).toHaveCount(0);
   await page.getByLabel('聊天消息', { exact: true }).fill('昵称更新测试');
   await page.getByRole('button', { name: '发送消息', exact: true }).click();
@@ -511,6 +558,7 @@ test('创建者自动成为房主，修改管理密码后其他听众可认证',
   await page.getByRole('button', { name: '修改密码', exact: true }).click();
   await expect(page.locator('.toast.ok').last()).toContainText('管理密码已修改');
   const ctx = await browser.newContext();
+  await returningListener(ctx);
   const guest = await ctx.newPage();
   await guest.goto(page.url());
   await guest.getByRole('button', { name: '房间设置', exact: true }).click();

@@ -60,7 +60,7 @@ function trapFocus(event: KeyboardEvent) {
       @keydown="trapFocus"
     >
       <header>
-        <h2>{{ title }}</h2>
+        <h2><slot name="title-icon" />{{ title }}</h2>
         <button class="icon-btn" aria-label="关闭" @click="emit('close')">
           <Icon name="close" :size="20" />
         </button>
@@ -98,6 +98,9 @@ header {
   border-bottom: 1px solid var(--line);
 }
 h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   font-size: 18px;
 }
 .dialog-content {

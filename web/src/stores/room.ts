@@ -21,10 +21,14 @@ import type {
 const NICK_KEY = 'yue.nick';
 
 function defaultNick(): string {
-  const saved = localStorage.getItem(NICK_KEY);
-  if (saved) return saved;
   const nick = `游客${Math.floor(1000 + Math.random() * 9000)}`;
-  localStorage.setItem(NICK_KEY, nick);
+  try {
+    const saved = localStorage.getItem(NICK_KEY);
+    if (saved) return saved;
+    localStorage.setItem(NICK_KEY, nick);
+  } catch {
+    // 浏览器禁用存储时仍可用临时昵称进入房间。
+  }
   return nick;
 }
 
@@ -86,11 +90,27 @@ export const useRoomStore = defineStore('room', {
     serverNow: (s) => Date.now() + s.clockOffset,
   },
   actions: {
-    setNick(nick: string) {
-      const clean = nick.trim().slice(0, 16);
-      if (!clean) return;
+    async setNick(nick: string) {
+      const clean = Array.from(nick.trim()).slice(0, 16).join('');
+      if (!clean) throw new Error('昵称不能为空');
+      if (clean === (this.self?.nick ?? this.nick)) return;
+      if (this.socket) {
+        if (!this.joined || !this.connected) throw new Error('房间正在连接，请稍后再试');
+        const socket = this.socket;
+        const response = await socket.request({ t: 'nick.set', nick: clean });
+        if (this.socket !== socket || !this.self) return;
+        if (typeof response.nick !== 'string' || !response.nick) throw new Error('修改昵称失败');
+        this.self.nick = response.nick;
+      } else if (this.self) {
+        this.self.nick = clean;
+      }
+      // 房间内重名时服务端会加后缀，本地只保存用户选择的昵称。
       this.nick = clean;
-      localStorage.setItem(NICK_KEY, clean);
+      try {
+        localStorage.setItem(NICK_KEY, clean);
+      } catch {
+        useUiStore().warn('昵称已修改，但浏览器无法记住这次修改');
+      }
     },
     connect(roomId: string, pwd = '') {
       this.leave();
