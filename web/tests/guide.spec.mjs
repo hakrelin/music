@@ -7,7 +7,12 @@ test('首次进入大厅可直接改名，刷新后可从头像重新打开引�
   const dialog = guide(page);
   await expect(dialog).toBeVisible();
   await expect(dialog).toContainText('右上角头像');
-  await expect(dialog.getByRole('listitem')).toHaveCount(3);
+  await expect(dialog.getByRole('heading', { level: 3 })).toHaveCount(5);
+  const room = dialog.getByRole('button', { name: /选个房间/ });
+  await room.press('Enter');
+  await expect(dialog.getByText(/复制邀请链接/)).toBeVisible();
+  await room.press('Space');
+  await expect(room).toHaveAttribute('aria-expanded', 'false');
   await page.screenshot({ path: testInfo.outputPath('welcome.png') });
   const nick = dialog.getByLabel('大家怎么称呼你？');
   await expect(nick).toHaveValue(/^游客\d+$/);
@@ -30,6 +35,39 @@ test('首次进入大厅可直接改名，刷新后可从头像重新打开引�
   await expect(dialog).not.toBeVisible();
 });
 
+test.describe('手机查看使用指南', () => {
+  test.use({ hasTouch: true, viewport: { width: 360, height: 622 } });
+  test('可切换歌单、账号与反馈步骤，保留未提交的昵称', async ({ page }, testInfo) => {
+    await page.goto('/');
+    const dialog = guide(page);
+    const nick = dialog.getByRole('textbox');
+    await nick.fill('茶花');
+    const playlist = dialog.getByRole('button', { name: /点歌与导入歌单/ });
+    await playlist.tap();
+    await expect(playlist).toHaveAttribute('aria-expanded', 'true');
+    await expect(dialog.getByText(/按 ID \/ 链接/)).toBeVisible();
+    await expect(dialog.getByText(/前 20 首加入队列/)).toBeVisible();
+    await expect(dialog.getByText(/搜用户昵称/)).toBeInViewport({ ratio: 1 });
+    await page.screenshot({ path: testInfo.outputPath('guide-playlist.png') });
+    const account = dialog.getByRole('button', { name: /提供账号/ });
+    await account.tap();
+    await expect(dialog.getByText(/按 ID \/ 链接/)).toBeHidden();
+    await expect(dialog.getByText(/留下 QQ 号或邮箱/)).toBeVisible();
+    await expect(dialog.getByText(/密码、验证码或 Cookie/)).toBeInViewport({ ratio: 1 });
+    await page.screenshot({ path: testInfo.outputPath('guide-account.png') });
+    await page.setViewportSize({ width: 320, height: 568 });
+    await dialog.getByRole('button', { name: /报告 Bug/ }).tap();
+    await expect(dialog.getByText(/预期和实际结果/)).toBeVisible();
+    await expect(dialog.getByText(/其他建议/)).toBeInViewport({ ratio: 1 });
+    await expect(dialog.getByText(/密码、验证码或 Cookie/)).toBeHidden();
+    await expect.poll(() => dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await page.screenshot({ path: testInfo.outputPath('guide-bug.png') });
+    await expect(nick).toHaveValue('茶花');
+    await dialog.getByRole('button', { name: '保存昵称并继续' }).tap();
+    await expect(page.getByRole('button', { name: '修改昵称，当前是茶花' })).toBeVisible();
+  });
+});
+
 test('手机首次从邀请进房，先验证密码，再引导改名且不重连', async ({ page, request }, testInfo) => {
   await page.setViewportSize({ width: 360, height: 622 });
   const res = await request.post('/api/rooms', {
@@ -44,6 +82,7 @@ test('手机首次从邀请进房，先验证密码，再引导改名且不重�
   await page.getByPlaceholder('输入房间密码').fill('invite-test');
   await page.getByRole('button', { name: '进入房间' }).click();
   await expect(dialog).toContainText('暂停只影响自己');
+  await expect(dialog.getByRole('button', { name: '回到房间' })).toBeInViewport({ ratio: 1 });
   await page.screenshot({ path: testInfo.outputPath('invite.png') });
   for (const [width, height] of [[320, 568], [640, 360], [390, 844]]) {
     await page.setViewportSize({ width, height });
