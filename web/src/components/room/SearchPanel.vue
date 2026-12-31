@@ -42,7 +42,8 @@ function selectSource(id: string) {
   total.value = 0;
   page.value = 1;
   searched.value = false;
-  changeMode(id === 'bili' || (plMode.value === 'user' && id === 'kg') ? 'id' : plMode.value);
+  const unsupported = (id === 'bili' && plMode.value === 'search') || (id === 'kg' && plMode.value === 'user');
+  changeMode(unsupported ? 'id' : plMode.value);
   picked.value.clear();
 }
 
@@ -102,18 +103,20 @@ async function showFavorites() {
   await nextTick();
   playlistInput.value?.focus();
 }
-const plMode = ref<'search' | 'id' | 'user'>('search');
+const plMode = ref<'search' | 'id' | 'user'>(isBiliSource.value ? 'id' : 'search');
 const plLoading = ref(false);
 const plError = ref('');
 const users = ref<MusicUser[]>([]);
 const userPage = ref(1);
 const userTotal = ref(0);
 const selectedUser = ref<MusicUser | null>(null);
+const biliUserMode = computed(() => isBiliSource.value && plMode.value === 'user');
 async function openUser(u: MusicUser) {
   if (playlistBusy.value) return;
   plError.value = '';
   plLoading.value = true;
   selectedUser.value = u;
+  plList.value = [];
   try {
     plList.value = await room.userPlaylists(u.id, activeSource.value);
     plPage.value = 1;
@@ -139,6 +142,11 @@ function changeMode(mode: 'search' | 'id' | 'user') {
   plSearchTotal.value = 0;
   trackJump.value = plJump.value = '';
   currentTracks.value = [];
+}
+function switchImportMode(mode: 'user' | 'id') {
+  if (isBiliSource.value && mode !== plMode.value) plKeyword.value = '';
+  changeMode(mode);
+  playlistInput.value?.focus();
 }
 async function userTurn(delta: number) {
   userPage.value += delta;
@@ -258,6 +266,8 @@ function playlistSource(text: string) {
 
 function detectPlaylist(text: string) {
   plError.value = '';
+  // 昵称也可能恰好是 ml 加数字，只有明确的分享链接才自动切换昵称模式。
+  if (biliUserMode.value && !text.includes('://')) return true;
   const id = playlistSource(text);
   if (!id) return true;
   if (!availableSources.value.some(s => s.id === id)) {
@@ -282,7 +292,8 @@ async function searchPlaylists(reset = true) {
   if (sourceBusy.value) return;
   const q = plKeyword.value.trim();
   if (!q) {
-    plError.value = isBiliSource.value ? '请先输入收藏夹链接、收藏夹 ID 或视频 BV 号。' : '请先输入歌单关键词、ID 或链接。';
+    plError.value = plMode.value === 'user' ? '请先输入用户昵称。' :
+      isBiliSource.value ? '请先输入收藏夹链接、收藏夹 ID 或视频 BV 号。' : '请先输入歌单关键词、ID 或链接。';
     return;
   }
   if (!detectPlaylist(q)) return;
@@ -299,7 +310,7 @@ async function searchPlaylists(reset = true) {
   selectedParts.value.clear();
   unavailable.value.clear();
   try {
-    if (plMode.value === 'user' && !isBiliSource.value) {
+    if (plMode.value === 'user') {
       const res = await room.searchUsers(q, userPage.value, activeSource.value);
       users.value = res.users;
       userTotal.value = res.total;
@@ -496,8 +507,9 @@ function loadRadio(id: string) {
 
     <!-- 导入歌单 -->
     <div v-show="tab === 'playlist'" class="pane">
-      <div v-if="!isBiliSource" class="mode-switch">
+      <div class="mode-switch">
         <button
+          v-if="!isBiliSource"
           :class="{ on: plMode === 'search' }"
           @click="changeMode('search')"
           :disabled="playlistBusy"
@@ -507,12 +519,13 @@ function loadRadio(id: string) {
         <button
           v-if="activeSource !== 'kg'"
           :class="{ on: plMode === 'user' }"
-          @click="changeMode('user')"
+          :aria-pressed="plMode === 'user'"
+          @click="switchImportMode('user')"
           :disabled="playlistBusy"
         >
           搜用户昵称
         </button>
-        <button :class="{ on: plMode === 'id' }" @click="changeMode('id')" :disabled="playlistBusy">
+        <button :class="{ on: plMode === 'id' }" :aria-pressed="plMode === 'id'" @click="switchImportMode('id')" :disabled="playlistBusy">
           按 ID / 链接
         </button>
       </div>
@@ -524,8 +537,8 @@ function loadRadio(id: string) {
           @input="detectPlaylist(($event.target as HTMLInputElement).value)"
           class="input night"
           :placeholder="
-            isBiliSource ? '收藏夹链接、收藏夹 ID 或 BV 号' : plMode === 'user'
-              ? '网易云用户昵称'
+            plMode === 'user' ? (isBiliSource ? 'B 站用户昵称' : '网易云用户昵称')
+              : isBiliSource ? '收藏夹链接、收藏夹 ID 或 BV 号'
               : plMode === 'search'
                 ? '歌单关键词，例如：东方原曲'
                 : '歌单 ID 或 分享链接'
@@ -535,7 +548,7 @@ function loadRadio(id: string) {
         <button
           class="go"
           type="button"
-          aria-label="搜索歌单"
+          :aria-label="biliUserMode ? '搜索用户' : '搜索歌单'"
           :disabled="sourceBusy"
           @click="searchPlaylists()"
         >
@@ -543,21 +556,28 @@ function loadRadio(id: string) {
         </button>
       </div>
 
-      <p v-if="isBiliSource && !current" class="source-note">
+      <p v-if="biliUserMode && !current && !selectedUser" class="source-note">
+        核对头像和 UID，选择用户查看公开收藏夹。
+      </p>
+      <p v-else-if="isBiliSource && !current && !selectedUser" class="source-note">
         打开 B 站公开收藏夹，复制分享链接粘贴到这里。也可输入 ml 号或收藏夹 ID（网址里的 fid）。
       </p>
       <p v-if="plError" class="playlist-error" role="alert">{{ plError }}</p>
-      <p v-else-if="plLoading" class="state">正在打开歌单…</p>
+      <p v-else-if="plLoading" class="state">
+        {{ plMode === 'user' && !selectedUser ? '正在搜索用户…' : isBiliSource ? '正在读取收藏夹…' : '正在打开歌单…' }}
+      </p>
 
       <template v-if="plMode === 'user' && !current && !plLoading">
         <template v-if="!selectedUser">
           <ul class="playlists">
             <li v-for="u in users" :key="u.id">
-              <button class="pl" @click="openUser(u)">
-                <img v-if="u.avatar" :src="u.avatar" alt="" /><span class="pl-main"
-                  ><b>{{ u.nick }}</b
-                  ><small class="pl-sub">用户 ID：{{ u.id }}</small></span
-                >
+              <button type="button" class="pl" @click="openUser(u)">
+                <img v-if="u.avatar" :src="u.avatar" referrerpolicy="no-referrer" loading="lazy" alt="" />
+                <span class="pl-main">
+                  <b class="pl-name">{{ u.nick }}</b>
+                  <small class="pl-sub">{{ isBiliSource ? 'UID ' : '用户 ID：' }}{{ u.id }}</small>
+                </span>
+                <Icon name="arrow" :size="15" />
               </button>
             </li>
           </ul>
@@ -572,16 +592,18 @@ function loadRadio(id: string) {
             @click="
               selectedUser = null;
               plList = [];
+              plError = '';
             "
           >
             ← 返回用户
           </button>
-          · {{ selectedUser.nick }} 的公开歌单
+          · {{ selectedUser.nick }} 的公开{{ isBiliSource ? '收藏夹' : '歌单' }}
         </p>
       </template>
       <p
         v-if="
           !plLoading &&
+          !plError &&
           !current &&
           plSearched &&
           !plList.length &&
@@ -589,17 +611,20 @@ function loadRadio(id: string) {
         "
         class="state"
       >
-        没有找到公开结果，换个关键词试试。
+        {{ biliUserMode ? (selectedUser ? '该用户暂无公开收藏夹。' : '没有找到用户，请检查昵称后重试。') : '没有找到公开结果，换个关键词试试。' }}
       </p>
       <!-- 歌单列表 -->
       <ul v-if="!current && plList.length" class="playlists">
-        <li v-for="p in plPaged" :key="p.id" class="pl" @click="openPlaylist(p)">
-          <img v-if="p.cover" :src="p.cover" :alt="p.name" loading="lazy" />
-          <div class="pl-main">
-            <span class="pl-name">{{ p.name }}</span>
-            <span class="pl-sub">{{ p.creator }} · {{ p.count }} 首</span>
-          </div>
-          <Icon name="arrow" :size="15" />
+        <li v-for="p in plPaged" :key="p.id">
+          <button type="button" class="pl" :disabled="sourceBusy" @click="openPlaylist(p)">
+            <img v-if="p.cover" :src="p.cover" alt="" loading="lazy" />
+            <span class="pl-main">
+              <span class="pl-name">{{ p.name }}</span>
+              <span v-if="isBiliSource" class="pl-sub">{{ p.count }} 条收藏</span>
+              <span v-else class="pl-sub">{{ p.creator }} · {{ p.count }} 首</span>
+            </span>
+            <Icon name="arrow" :size="15" />
+          </button>
         </li>
       </ul>
 
@@ -693,7 +718,7 @@ function loadRadio(id: string) {
       <ul v-if="!current && plList.length > PL_PAGE" class="pager pl-pager">
         <li>
           <button type="button" :disabled="plPage <= 1" @click="plTurn(-1)">上一页</button>
-          <span>{{ plPage }} / {{ plPages }}（共 {{ plList.length }} 个歌单）</span>
+          <span>{{ plPage }} / {{ plPages }}（共 {{ plList.length }} 个{{ isBiliSource ? '收藏夹' : '歌单' }}）</span>
           <button type="button" :disabled="plPage >= plPages" @click="plTurn(1)">下一页</button>
           <input
             v-model="plJump"
@@ -917,6 +942,8 @@ function loadRadio(id: string) {
   margin-top: 20px;
 }
 .pl {
+  width: 100%;
+  text-align: left;
   display: flex;
   align-items: center;
   gap: 12px;

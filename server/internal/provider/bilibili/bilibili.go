@@ -227,10 +227,11 @@ func (p *Provider) Search(ctx context.Context, q string, page, size int) ([]mode
 	return p.searchByKeyword(ctx, q, page, size)
 }
 
-func (p *Provider) searchByKeyword(ctx context.Context, q string, page, size int) ([]model.Track, int, error) {
+// 视频和用户共用 B 站分类搜索，分别解码各自的结果字段。
+func searchByType[T any](ctx context.Context, p *Provider, kind, q string, page, size int) ([]T, int, error) {
 	cookie := p.outgoingCookie(ctx, true)
 	params := url.Values{}
-	params.Set("search_type", "video")
+	params.Set("search_type", kind)
 	params.Set("keyword", q)
 	params.Set("page", strconv.Itoa(page))
 	params.Set("page_size", strconv.Itoa(size))
@@ -240,15 +241,7 @@ func (p *Provider) searchByKeyword(ctx context.Context, q string, page, size int
 		Message string `json:"message"`
 		Data    struct {
 			NumResults int `json:"numResults"`
-			Result     []struct {
-				BVid     string `json:"bvid"`
-				Aid      int64  `json:"aid"`
-				Title    string `json:"title"`
-				Author   string `json:"author"`
-				Pic      string `json:"pic"`
-				Duration string `json:"duration"`
-				TypeName string `json:"typename"`
-			} `json:"result"`
+			Result     []T `json:"result"`
 		} `json:"data"`
 	}
 
@@ -277,8 +270,24 @@ func (p *Provider) searchByKeyword(ctx context.Context, q string, page, size int
 		return nil, 0, fmt.Errorf("B站搜索返回错误（code=%d %s）", resp.Code, strings.TrimSpace(resp.Message))
 	}
 
-	tracks := make([]model.Track, 0, len(resp.Data.Result))
-	for _, item := range resp.Data.Result {
+	return resp.Data.Result, resp.Data.NumResults, nil
+}
+
+func (p *Provider) searchByKeyword(ctx context.Context, q string, page, size int) ([]model.Track, int, error) {
+	type video struct {
+		BVid     string `json:"bvid"`
+		Title    string `json:"title"`
+		Author   string `json:"author"`
+		Pic      string `json:"pic"`
+		Duration string `json:"duration"`
+		TypeName string `json:"typename"`
+	}
+	items, total, err := searchByType[video](ctx, p, "video", q, page, size)
+	if err != nil {
+		return nil, 0, err
+	}
+	tracks := make([]model.Track, 0, len(items))
+	for _, item := range items {
 		bvid := strings.TrimSpace(item.BVid)
 		if bvid == "" {
 			continue
@@ -298,7 +307,6 @@ func (p *Provider) searchByKeyword(ctx context.Context, q string, page, size int
 			Fee:      0,
 		})
 	}
-	total := resp.Data.NumResults
 	if total < len(tracks) {
 		total = len(tracks)
 	}
@@ -465,11 +473,6 @@ func (p *Provider) videoPlaylist(ctx context.Context, id string) (model.Playlist
 		Creator: cleanBiliText(v.Owner.Name),
 		Count:   len(tracks),
 	}, tracks, nil
-}
-
-// UserPlaylists B 站暂不提供匿名昵称歌单导入。
-func (p *Provider) UserPlaylists(_ context.Context, _ string) ([]model.Playlist, error) {
-	return nil, errors.New("B站暂不支持按用户昵称导入歌单，请直接在「搜索点歌」切换至哔哩哔哩")
 }
 
 // Lyric B 站视频无标准 LRC 歌词。
