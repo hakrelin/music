@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -44,6 +45,7 @@ func TestDefaultLoginStateEnforcement(t *testing.T) {
 }
 
 func TestSearchResolveAudioOnlyAndRangeProxy(t *testing.T) {
+	var requestedP2 atomic.Bool
 	audioPayload := []byte("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
 	var srvURL string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -63,6 +65,9 @@ func TestSearchResolveAudioOnlyAndRangeProxy(t *testing.T) {
 		case "/x/web-interface/view":
 			_, _ = w.Write([]byte(`{"code":0,"data":{"bvid":"BV1xx411c7mD","aid":12,"title":"Bad Apple Full","pic":"http://i0.hdslb.com/v.jpg","duration":219,"cid":9001,"owner":{"name":"幻想乡UP"},"pages":[{"cid":9001,"page":1,"part":"原版","duration":219},{"cid":9002,"page":2,"part":"纯音乐","duration":200}]}}`))
 		case "/x/player/wbi/playurl":
+			if r.URL.Query().Get("cid") == "9002" {
+				requestedP2.Store(true)
+			}
 			if r.URL.Query().Get("fnval") != "16" {
 				t.Errorf("expected fnval=16 for DASH audio, got %q", r.URL.Query().Get("fnval"))
 			}
@@ -136,6 +141,18 @@ func TestSearchResolveAudioOnlyAndRangeProxy(t *testing.T) {
 	}
 	if tr.URL != "/api/stream/BV1xx411c7mD?source=bili" {
 		t.Fatalf("unexpected resolved URL: %q", tr.URL)
+	}
+	if requestedP2.Load() {
+		t.Fatal("default track requested P2")
+	}
+	_, playlistParts, err := p.Playlist(ctx, tr.ID)
+	if err != nil || len(playlistParts) != 2 {
+		t.Fatalf("load video parts: %v, %v", playlistParts, err)
+	}
+	second := playlistParts[1]
+	if err := p.Resolve(ctx, &second); err != nil || !requestedP2.Load() ||
+		second.URL != "/api/stream/BV1xx411c7mD_p2?source=bili" || second.Duration != 200 {
+		t.Fatalf("P2 should use its own cid and stream after playing P1: %+v, %v", second, err)
 	}
 
 	// lower=true 应选 132k 音频轨道（用于缓存/降码率）

@@ -351,9 +351,11 @@ func (p *Provider) lookupVideoTracks(ctx context.Context, bvid string, aid int64
 	if err != nil {
 		return nil, err
 	}
-	title := cleanBiliText(v.Title)
-	artist := cleanBiliText(v.Owner.Name)
-	cover := forceHTTPS(v.Pic)
+	return videoTracks(v, wantPage)
+}
+
+// 搜索和视频歌单都只需一次视频详情请求。
+func videoTracks(v viewData, wantPage int) ([]model.Track, error) {
 	if wantPage > max(1, len(v.Pages)) {
 		return nil, fmt.Errorf("B站视频没有 P%d", wantPage)
 	}
@@ -361,28 +363,8 @@ func (p *Provider) lookupVideoTracks(ctx context.Context, bvid string, aid int64
 		return []model.Track{trackFromView(v, 1)}, nil
 	}
 	tracks := make([]model.Track, 0, len(v.Pages))
-	for _, pg := range v.Pages {
-		id := v.BVid
-		if pg.Page > 1 {
-			id = fmt.Sprintf("%s_p%d", v.BVid, pg.Page)
-		}
-		name := title
-		if part := cleanBiliText(pg.Part); part != "" && part != title {
-			name = fmt.Sprintf("%s (P%d %s)", title, pg.Page, part)
-		}
-		dur := pg.Duration
-		if dur <= 0 {
-			dur = v.Duration
-		}
-		tracks = append(tracks, model.Track{
-			ID:       id,
-			Source:   sourceName,
-			Name:     name,
-			Artist:   artist,
-			Album:    "哔哩哔哩",
-			Cover:    cover,
-			Duration: dur,
-		})
+	for i := range v.Pages {
+		tracks = append(tracks, trackFromView(v, i+1))
 	}
 	if wantPage > 1 && wantPage <= len(tracks) {
 		chosen := tracks[wantPage-1]
@@ -411,51 +393,68 @@ func (p *Provider) TrackDetail(ctx context.Context, id string) (model.Track, err
 	return trackFromView(v, pageNum), nil
 }
 
+func videoPartID(bvid string, page int) string {
+	if page > 1 {
+		return fmt.Sprintf("%s_p%d", bvid, page)
+	}
+	return bvid
+}
+
 func trackFromView(v viewData, pageNum int) model.Track {
 	title := cleanBiliText(v.Title)
 	dur := v.Duration
 	id := v.BVid
+	var partNumber int
+	var partTitle string
 	if len(v.Pages) > 1 {
 		idx := pageNum - 1
 		if idx < 0 || idx >= len(v.Pages) {
 			idx = 0
 		}
 		pg := v.Pages[idx]
-		if pg.Page > 1 {
-			id = fmt.Sprintf("%s_p%d", v.BVid, pg.Page)
-		}
-		if part := cleanBiliText(pg.Part); part != "" && part != title {
-			title = fmt.Sprintf("%s (P%d %s)", title, pg.Page, part)
+		partNumber = idx + 1
+		partTitle = cleanBiliText(pg.Part)
+		id = videoPartID(v.BVid, partNumber)
+		if partTitle != "" && partTitle != title {
+			title = fmt.Sprintf("%s (P%d %s)", title, partNumber, partTitle)
+		} else {
+			title = fmt.Sprintf("%s (P%d)", title, partNumber)
 		}
 		if pg.Duration > 0 {
 			dur = pg.Duration
 		}
 	}
 	return model.Track{
-		ID:       id,
-		Source:   sourceName,
-		Name:     title,
-		Artist:   cleanBiliText(v.Owner.Name),
-		Album:    "哔哩哔哩",
-		Cover:    forceHTTPS(v.Pic),
-		Duration: dur,
+		ID:         id,
+		Source:     sourceName,
+		Name:       title,
+		Artist:     cleanBiliText(v.Owner.Name),
+		Album:      "哔哩哔哩",
+		Cover:      forceHTTPS(v.Pic),
+		Duration:   dur,
+		PartNumber: partNumber,
+		PartTitle:  partTitle,
 	}
 }
 
-// Playlist 支持将带分 P 的 B 站视频作为歌单导入；其他输入提示走搜索点歌。
+// Playlist 返回公开收藏夹的第一页或视频分 P 列表。
 func (p *Provider) Playlist(ctx context.Context, id string) (model.Playlist, []model.Track, error) {
+	return p.PlaylistPage(ctx, id, 1)
+}
+
+func (p *Provider) videoPlaylist(ctx context.Context, id string) (model.Playlist, []model.Track, error) {
 	if err := p.requireLoginIfNeeded(); err != nil {
 		return model.Playlist{}, nil, err
 	}
 	bvid, aid, wantPage, ok := extractVideoRef(id)
 	if !ok {
-		return model.Playlist{}, nil, errors.New("B站请粘贴视频 BV/AV 链接，或在「搜索点歌」里切换至哔哩哔哩搜索")
+		return model.Playlist{}, nil, errors.New("请粘贴 B 站公开收藏夹链接、收藏夹 ID 或视频 BV/AV 号")
 	}
 	v, err := p.fetchView(ctx, bvid, aid)
 	if err != nil {
 		return model.Playlist{}, nil, err
 	}
-	tracks, err := p.lookupVideoTracks(ctx, v.BVid, 0, wantPage)
+	tracks, err := videoTracks(v, wantPage)
 	if err != nil {
 		return model.Playlist{}, nil, err
 	}

@@ -32,6 +32,11 @@ type Provider interface {
 	Lyric(ctx context.Context, id string) (string, error)
 }
 
+// PlaylistPager 支持按页加载大型歌单，避免一次查询阻塞房间连接。
+type PlaylistPager interface {
+	PlaylistPage(ctx context.Context, id string, page int) (model.Playlist, []model.Track, error)
+}
+
 // LyricResult 是一首歌的歌词原文与翻译（翻译可能为空串）。
 type LyricResult struct {
 	Lrc   string

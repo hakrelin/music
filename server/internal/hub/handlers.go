@@ -319,7 +319,7 @@ func (c *Client) handlePlaylistGet(m *inMsg) {
 		c.sendErrorCode("bad_request", "歌单 ID 不能为空", m.Req)
 		return
 	}
-	pl, tracks, err := c.hub.playlistGet(context.Background(), source, id)
+	pl, tracks, err := c.hub.playlistGet(context.Background(), source, id, max(1, m.Page))
 	if err != nil {
 		c.sendErrorCode("provider_error", "歌单读取失败："+err.Error(), m.Req)
 		return

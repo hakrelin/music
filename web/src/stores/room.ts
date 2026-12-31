@@ -409,11 +409,12 @@ export const useRoomStore = defineStore('room', {
     async getPlaylist(
       id: string,
       source = '',
+      page = 1,
     ): Promise<{ playlist: Playlist; tracks: Track[] }> {
       if (this.mock) {
         return { playlist: mockPlaylists[0], tracks: mockTracks };
       }
-      const r = await this.socket!.request({ t: 'playlist.get', id, ...(source ? { source } : {}) }, 20000);
+      const r = await this.socket!.request({ t: 'playlist.get', id, page, ...(source ? { source } : {}) }, 20000);
       return {
         playlist: r.playlist as Playlist,
         tracks: (r.tracks as Track[]) || [],

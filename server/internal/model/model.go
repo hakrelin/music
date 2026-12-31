@@ -11,8 +11,11 @@ type Track struct {
 	Artist      string `json:"artist"`
 	Album       string `json:"album"`
 	Cover       string `json:"cover"`
-	Duration    int    `json:"duration"` // 秒
-	Fee         int    `json:"fee"`      // 0 免费 / 1 VIP / 4 付费 / 8 低音质可播
+	Duration    int    `json:"duration"`            // 秒
+	PartCount   int    `json:"partCount,omitempty"` // B 站收藏夹多 P 视频
+	PartNumber  int    `json:"partNumber,omitempty"`
+	PartTitle   string `json:"partTitle,omitempty"`
+	Fee         int    `json:"fee"` // 0 免费 / 1 VIP / 4 付费 / 8 低音质可播
 	URL         string `json:"url"`
 	Nick        string `json:"nick,omitempty"`  // 点歌人
 	Likes       int    `json:"likes,omitempty"` // 点赞数
@@ -31,6 +34,9 @@ type Playlist struct {
 	Cover   string `json:"cover"`
 	Creator string `json:"creator"`
 	Count   int    `json:"count"`
+	// PageSize 非零时，曲目按上游页码读取，Count 含被过滤的条目。
+	PageSize int `json:"pageSize,omitempty"`
+	Skipped  int `json:"skipped,omitempty"`
 }
 
 // ChatMsg 是聊天/通知/系统消息。

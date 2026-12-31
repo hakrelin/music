@@ -11,6 +11,9 @@ export interface Track {
   album: string;
   cover: string;
   duration: number;
+  partCount?: number;
+  partNumber?: number;
+  partTitle?: string;
   fee: number;
   url: string;
   nick?: string;
@@ -38,6 +41,8 @@ export interface Playlist {
   cover: string;
   creator: string;
   count: number;
+  pageSize?: number;
+  skipped?: number;
 }
 
 export type ChatType = 'chat' | 'notice' | 'system';

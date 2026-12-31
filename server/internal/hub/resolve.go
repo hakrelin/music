@@ -363,14 +363,21 @@ func (h *Hub) playlistSearch(ctx context.Context, source, q string, page, size i
 }
 
 // playlistGet 取歌单详情（playlist.get）。
-func (h *Hub) playlistGet(ctx context.Context, source, id string) (model.Playlist, []model.Track, error) {
+func (h *Hub) playlistGet(ctx context.Context, source, id string, page int) (model.Playlist, []model.Track, error) {
 	p, ok := h.reg.For(source)
 	if !ok {
 		return model.Playlist{}, nil, fmt.Errorf("未知音乐源 %q", source)
 	}
 	callCtx, cancel := context.WithTimeout(ctx, providerTimeout)
 	defer cancel()
-	pl, tracks, err := p.Playlist(callCtx, id)
+	var pl model.Playlist
+	var tracks []model.Track
+	var err error
+	if pager, ok := p.(provider.PlaylistPager); ok {
+		pl, tracks, err = pager.PlaylistPage(callCtx, id, page)
+	} else {
+		pl, tracks, err = p.Playlist(callCtx, id)
+	}
 	if err != nil {
 		return model.Playlist{}, nil, err
 	}

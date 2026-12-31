@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, nextTick, ref } from 'vue';
 import Icon from '@/components/Icon.vue';
+import BiliPartPicker from './BiliPartPicker.vue';
 import { useRoomStore } from '@/stores/room';
 import { useRoomsStore } from '@/stores/rooms';
 import { useUiStore } from '@/stores/ui';
@@ -95,6 +96,12 @@ async function pick(track: Track) {
 
 /* ——— 导入歌单 ——— */
 const plKeyword = ref('');
+const playlistInput = ref<HTMLInputElement>();
+async function showFavorites() {
+  tab.value = 'playlist';
+  await nextTick();
+  playlistInput.value?.focus();
+}
 const plMode = ref<'search' | 'id' | 'user'>('search');
 const plLoading = ref(false);
 const plError = ref('');
@@ -118,6 +125,7 @@ async function openUser(u: MusicUser) {
 }
 function changeMode(mode: 'search' | 'id' | 'user') {
   if (playlistBusy.value) return;
+  selectedParts.value.clear();
   plMode.value = mode;
   plError.value = '';
   users.value = [];
@@ -167,6 +175,17 @@ function plGoto() {
 const plSearched = ref(false);
 const current = ref<Playlist | null>(null);
 const currentTracks = ref<Track[]>([]);
+const partVideo = ref<Track | null>(null);
+const selectedParts = ref(new Map<string, Track>());
+function selectedTrack(video: Track) {
+  return selectedParts.value.get(video.id) ?? video;
+}
+function choosePart(video: Track, part: Track) {
+  selectedParts.value.set(video.id, part);
+  partVideo.value = null;
+}
+// 保留收藏夹原始 BV 号作为行标识，点歌、预检和批量加入使用选中的分 P。
+const queueTracks = computed(() => currentTracks.value.map(selectedTrack));
 // 歌单曲目分页：1398 首的东方歌单也能翻完
 const TRACK_PAGE = 50;     // 歌单曲目每页 50 首
 const trackPage = ref(1);
@@ -174,27 +193,57 @@ const trackPage = ref(1);
 const plSearchPage = ref(1);
 const plSearchTotal = ref(0);
 const plSearchPages = computed(() => Math.max(1, Math.ceil(plSearchTotal.value / PL_PAGE)));
-const trackPages = computed(() => Math.max(1, Math.ceil(currentTracks.value.length / TRACK_PAGE)));
-const trackPaged = computed(() =>
-  currentTracks.value.slice((trackPage.value - 1) * TRACK_PAGE, trackPage.value * TRACK_PAGE),
-);
-function trackTurn(delta: number) {
-  trackPage.value = Math.min(trackPages.value, Math.max(1, trackPage.value + delta));
-}const trackJump = ref('');
+// 收藏夹按 B 站原始条目分页，过滤失效视频后不能用本页视频数计算总页数。
+const remotePage = computed(() => !!current.value?.pageSize);
+const trackPages = computed(() => {
+  const pl = current.value;
+  return Math.max(1, Math.ceil(pl?.pageSize ? pl.count / pl.pageSize : currentTracks.value.length / TRACK_PAGE));
+});
+const trackPaged = computed(() => {
+  const videos = remotePage.value ? currentTracks.value
+    : currentTracks.value.slice((trackPage.value - 1) * TRACK_PAGE, trackPage.value * TRACK_PAGE);
+  return videos.map(video => ({ video, t: selectedTrack(video) }));
+});
+async function trackTurn(delta: number) {
+  const page = Math.min(trackPages.value, Math.max(1, trackPage.value + delta));
+  if (sourceBusy.value || page === trackPage.value) return;
+  if (current.value?.pageSize) {
+    plError.value = '';
+    loadingTracks.value = true;
+    try {
+      const result = await room.getPlaylist(current.value.id, activeSource.value, page);
+      current.value = result.playlist;
+      currentTracks.value = result.tracks;
+    } catch (e) {
+      plError.value = e instanceof Error ? e.message : '收藏夹翻页失败，请重试';
+      return;
+    } finally {
+      loadingTracks.value = false;
+    }
+  }
+  trackPage.value = page;
+}
+const trackJump = ref('');
 function trackGoto() {
   const n = Math.floor(Number(trackJump.value));
   if (!Number.isFinite(n) || n < 1) { trackJump.value = ''; return; }
-  trackPage.value = Math.min(trackPages.value, n);
+  void trackTurn(n - trackPage.value);
   trackJump.value = '';
 }
 const loadingTracks = ref(false);
 const picked = ref<Set<string>>(new Set());
+// 预检失败的条目不占用下一批名额，也不应显示为「已加入」。
+const unavailable = ref(new Set<string>());
+const batchCandidates = computed(() =>
+  queueTracks.value.filter(t => !picked.value.has(t.id) && !unavailable.value.has(t.id)),
+);
 const batchPicking = ref(false);
 const playlistBusy = computed(() => plLoading.value || loadingTracks.value || batchPicking.value);
 const sourceBusy = computed(() => searching.value || playlistBusy.value || pending.value.size > 0);
 
 // 显式链接按域名识别音源，数字 ID 和关键词沿用手选音源。
 function playlistSource(text: string) {
+  if (/^ml\d+$/i.test(text.trim())) return 'bili';
   if (text.trim().startsWith('gcid_') || text.trim().startsWith('collection_')) return 'kg';
   const match = text.match(/https?:\/\/[^\s<>，。！、【】“”《》]+/i);
   if (!match) return '';
@@ -202,7 +251,7 @@ function playlistSource(text: string) {
     const { hostname } = new URL(match[0]);
     if (hostname === '163cn.tv' || /(^|\.)music\.163\.com$/.test(hostname)) return 'wy';
     if (/(^|\.)kugou\.com$/.test(hostname)) return 'kg';
-    if (/(^|\.)bilibili\.com$/.test(hostname)) return 'bili';
+    if (hostname === 'b23.tv' || /(^|\.)bilibili\.com$/.test(hostname)) return 'bili';
   } catch { /* 还在输入链接 */ }
   return '';
 }
@@ -233,7 +282,7 @@ async function searchPlaylists(reset = true) {
   if (sourceBusy.value) return;
   const q = plKeyword.value.trim();
   if (!q) {
-    plError.value = '请先输入歌单关键词、ID 或链接。';
+    plError.value = isBiliSource.value ? '请先输入收藏夹链接、收藏夹 ID 或视频 BV 号。' : '请先输入歌单关键词、ID 或链接。';
     return;
   }
   if (!detectPlaylist(q)) return;
@@ -247,13 +296,15 @@ async function searchPlaylists(reset = true) {
   plLoading.value = true;
   current.value = null;
   currentTracks.value = [];
+  selectedParts.value.clear();
+  unavailable.value.clear();
   try {
-    if (plMode.value === 'user') {
+    if (plMode.value === 'user' && !isBiliSource.value) {
       const res = await room.searchUsers(q, userPage.value, activeSource.value);
       users.value = res.users;
       userTotal.value = res.total;
       plSearched.value = true;
-    } else if (plMode.value === 'id') {
+    } else if (plMode.value === 'id' || isBiliSource.value) {
       const one = await room.getPlaylist(q, activeSource.value);
       current.value = one.playlist;
       currentTracks.value = one.tracks;
@@ -276,6 +327,7 @@ async function openPlaylist(p: Playlist) {
   plError.value = '';
   current.value = p;
   currentTracks.value = [];
+  unavailable.value.clear();
   loadingTracks.value = true;
   try {
     const one = await room.getPlaylist(p.id, activeSource.value);
@@ -292,7 +344,7 @@ async function openPlaylist(p: Playlist) {
 
 async function pickAll() {
   if (batchPicking.value) return;
-  const candidates = currentTracks.value.filter((t) => !picked.value.has(t.id));
+  const candidates = batchCandidates.value;
   // 付费专辑（fee=4）即使登录也放不出来，批量导入时直接跳过
   const paidSkipped = candidates.filter((t) => t.fee === 4).length;
   const rest = candidates.filter((t) => t.fee !== 4).slice(0, 20);
@@ -306,7 +358,7 @@ async function pickAll() {
       const check = await room.checkTrack(t.id, t.source || activeSource.value);
       if (!check.ok) {
         unplayable++;
-        picked.value.add(t.id);
+        unavailable.value.add(t.id);
         continue;
       }
       await room.pick(t);
@@ -407,6 +459,7 @@ function loadRadio(id: string) {
       </div>
       <p v-if="isBiliSource" class="source-note">
         仅抽取 B 站纯音频流播放，支持关键词、BV 号或带分 P 的视频链接。
+        <button class="fav-link" type="button" @click="showFavorites">导入收藏夹</button>
       </p>
 
       <div v-if="searching" class="state">正在搜索…</div>
@@ -465,12 +518,13 @@ function loadRadio(id: string) {
       </div>
       <div class="row">
         <input
+          ref="playlistInput"
           v-model="plKeyword"
           :disabled="sourceBusy"
           @input="detectPlaylist(($event.target as HTMLInputElement).value)"
           class="input night"
           :placeholder="
-            isBiliSource ? 'B 站视频 BV 号或链接' : plMode === 'user'
+            isBiliSource ? '收藏夹链接、收藏夹 ID 或 BV 号' : plMode === 'user'
               ? '网易云用户昵称'
               : plMode === 'search'
                 ? '歌单关键词，例如：东方原曲'
@@ -489,6 +543,9 @@ function loadRadio(id: string) {
         </button>
       </div>
 
+      <p v-if="isBiliSource && !current" class="source-note">
+        打开 B 站公开收藏夹，复制分享链接粘贴到这里。也可输入 ml 号或收藏夹 ID（网址里的 fid）。
+      </p>
       <p v-if="plError" class="playlist-error" role="alert">{{ plError }}</p>
       <p v-else-if="plLoading" class="state">正在打开歌单…</p>
 
@@ -549,27 +606,50 @@ function loadRadio(id: string) {
       <!-- 歌单曲目 -->
       <template v-if="current">
         <div class="pl-head">
-          <button class="back" type="button" @click="current = null">← 返回</button>
+          <button class="back" type="button" :disabled="sourceBusy" @click="current = null; plError = ''">← 返回</button>
           <div class="pl-title">
             <b>{{ current.name }}</b>
-            <small>{{ current.creator }} · 共 {{ current.count }} 首，显示 {{ currentTracks.length }} 首</small>
+            <small v-if="remotePage">{{ current.creator }} · 共 {{ current.count }} 条收藏</small>
+            <small v-else>{{ current.creator }} · 共 {{ current.count }} 首，显示 {{ currentTracks.length }} 首</small>
           </div>
           <button
             class="add-all"
             type="button"
-            :disabled="batchPicking || loadingTracks"
+            :disabled="sourceBusy || !batchCandidates.length"
             @click="pickAll"
           >
-            前 20 首加入队列
+            {{ batchPicking ? '正在加入…' : remotePage ? '本页加入队列' : '前 20 首加入队列' }}
           </button>
         </div>
+        <template v-if="remotePage">
+          <p class="source-note">
+            每页最多 {{ current.pageSize }} 条。多 P 视频可点「选分 P」，未选时播放 P1。
+            <span v-if="current.skipped">本页已跳过 {{ current.skipped }} 条失效、重复或非视频收藏。</span>
+          </p>
+          <nav v-if="trackPages > 1" class="fav-pages" aria-label="收藏夹翻页">
+            <button type="button" :disabled="sourceBusy || trackPage <= 1" @click="trackTurn(-1)">上一页</button>
+            <span>{{ trackPage }} / {{ trackPages }}</span>
+            <button type="button" :disabled="sourceBusy || trackPage >= trackPages" @click="trackTurn(1)">下一页</button>
+            <input v-model="trackJump" type="number" min="1" :max="trackPages" placeholder="页码"
+              aria-label="收藏夹页码" :disabled="sourceBusy" @keydown.enter.prevent="trackGoto()" />
+            <button type="button" :disabled="sourceBusy" @click="trackGoto()">跳转</button>
+          </nav>
+        </template>
         <p v-if="loadingTracks" class="state">正在取曲目…</p>
+        <p v-else-if="remotePage && !currentTracks.length" class="state">本页没有可点的视频。</p>
         <ul v-else class="tracks">
-          <li v-for="t in trackPaged" :key="t.id" class="track">
+          <li v-for="{ video, t } in trackPaged" :key="video.id" class="track">
             <div class="t-main">
-              <span class="t-name">{{ t.name }}</span>
-              <span class="t-sub">{{ t.artist }}</span>
+              <span class="t-name" :title="video.name">{{ video.name }}</span>
+              <span v-if="video.partCount" class="t-sub part-info" :title="t.partTitle">
+                P{{ t.partNumber || 1 }} / {{ video.partCount }}
+                <template v-if="t.partTitle"> · {{ t.partTitle }}</template>
+                <template v-if="t.duration > 0"> · {{ formatTime(t.duration) }}</template>
+              </span>
+              <span v-else class="t-sub">{{ t.artist }}</span>
             </div>
+            <button v-if="video.partCount" type="button" class="choose-part" aria-haspopup="dialog"
+              :disabled="sourceBusy" @click="partVideo = video">选分 P</button>
             <span v-if="t.fee > 0" class="tag tiny" :class="t.fee === 4 ? 'pay' : 'gold'">{{
               feeLabel(t.fee)
             }}</span>
@@ -579,11 +659,14 @@ function loadRadio(id: string) {
               :disabled="picked.has(t.id) || pending.has(t.id) || batchPicking"
               @click="pickOne(t)"
             >
-              {{ picked.has(t.id) ? '已加入' : '点歌' }}
+              {{ picked.has(t.id) ? '已加入' : unavailable.has(t.id) ? '重试' : '点歌' }}
             </button>
           </li>
         </ul>
-        <ul v-if="trackPages > 1" class="pager pl-pager">
+        <BiliPartPicker v-if="remotePage && isBiliSource" :video="partVideo"
+          :selected="partVideo ? selectedTrack(partVideo).id : undefined" :picked="picked"
+          @choose="choosePart" @close="partVideo = null" />
+        <ul v-if="!remotePage && trackPages > 1" class="pager pl-pager">
           <li>
             <button type="button" :disabled="trackPage <= 1" @click="trackTurn(-1)">上一页</button>
             <span
@@ -631,7 +714,7 @@ function loadRadio(id: string) {
           <button type="button" :disabled="plSearchPage >= plSearchPages" @click="plSearchTurn(1)">下一页</button>
         </li>
       </ul>
-      <p v-if="!plError && !plLoading && !current && !plList.length && !plSearched" class="state">
+      <p v-if="!isBiliSource && !plError && !plLoading && !current && !plList.length && !plSearched" class="state">
         也可以切到「东方电台」，一键把整套东方歌单装进房间。
       </p>
     </div>
@@ -746,6 +829,16 @@ function loadRadio(id: string) {
 .add-all:hover {
   background: var(--sage-2);
 }
+.choose-part {
+  flex: none;
+  padding: 7px 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  font-size: 12px;
+  color: var(--green-2);
+}
+.choose-part:hover { background: var(--paper-2); }
+.part-info { color: var(--green); }
 .tiny {
   font-size: 9px;
   min-height: 18px;
@@ -755,6 +848,27 @@ function loadRadio(id: string) {
   margin-top: 8px;
   font-size: 11px;
   color: var(--muted);
+}
+.fav-link, .fav-pages button {
+  color: var(--green-2);
+  font-weight: 600;
+  padding: 6px 4px;
+}
+.fav-pages {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 12px;
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+.fav-pages input {
+  margin-left: auto;
+  width: 54px;
+  padding: 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
 }
 .bili-tag {
   background: #e9f2fb;
@@ -853,6 +967,7 @@ function loadRadio(id: string) {
 .pl-title b {
   display: block;
   font-size: 13px;
+  overflow-wrap: anywhere;
 }
 .pl-title small {
   font-size: 10px;
