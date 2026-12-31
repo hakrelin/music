@@ -35,12 +35,14 @@ const searched = ref(false);
 const pending = ref(new Set<string>());
 
 function selectSource(id: string) {
-  if (activeSource.value === id) return;
+  if (activeSource.value === id || sourceBusy.value) return;
   selectedSource.value = id;
   results.value = [];
   total.value = 0;
   page.value = 1;
   searched.value = false;
+  changeMode(id === 'bili' || (plMode.value === 'user' && id === 'kg') ? 'id' : plMode.value);
+  picked.value.clear();
 }
 
 async function doSearch(reset = true) {
@@ -95,30 +97,40 @@ async function pick(track: Track) {
 const plKeyword = ref('');
 const plMode = ref<'search' | 'id' | 'user'>('search');
 const plLoading = ref(false);
+const plError = ref('');
 const users = ref<MusicUser[]>([]);
 const userPage = ref(1);
 const userTotal = ref(0);
 const selectedUser = ref<MusicUser | null>(null);
 async function openUser(u: MusicUser) {
+  if (playlistBusy.value) return;
+  plError.value = '';
   plLoading.value = true;
   selectedUser.value = u;
   try {
     plList.value = await room.userPlaylists(u.id, activeSource.value);
     plPage.value = 1;
   } catch (e) {
-    ui.error(e instanceof Error ? e.message : '用户歌单加载失败');
+    plError.value = e instanceof Error ? e.message : '用户歌单加载失败';
   } finally {
     plLoading.value = false;
   }
 }
 function changeMode(mode: 'search' | 'id' | 'user') {
+  if (playlistBusy.value) return;
   plMode.value = mode;
+  plError.value = '';
   users.value = [];
   plList.value = [];
   current.value = null;
   selectedUser.value = null;
   plSearched.value = false;
   userPage.value = 1;
+  userTotal.value = 0;
+  plSearchPage.value = plPage.value = trackPage.value = 1;
+  plSearchTotal.value = 0;
+  trackJump.value = plJump.value = '';
+  currentTracks.value = [];
 }
 async function userTurn(delta: number) {
   userPage.value += delta;
@@ -177,6 +189,36 @@ function trackGoto() {
 }
 const loadingTracks = ref(false);
 const picked = ref<Set<string>>(new Set());
+const batchPicking = ref(false);
+const playlistBusy = computed(() => plLoading.value || loadingTracks.value || batchPicking.value);
+const sourceBusy = computed(() => searching.value || playlistBusy.value || pending.value.size > 0);
+
+// 显式链接按域名识别音源，数字 ID 和关键词沿用手选音源。
+function playlistSource(text: string) {
+  if (text.trim().startsWith('gcid_') || text.trim().startsWith('collection_')) return 'kg';
+  const match = text.match(/https?:\/\/[^\s<>，。！、【】“”《》]+/i);
+  if (!match) return '';
+  try {
+    const { hostname } = new URL(match[0]);
+    if (hostname === '163cn.tv' || /(^|\.)music\.163\.com$/.test(hostname)) return 'wy';
+    if (/(^|\.)kugou\.com$/.test(hostname)) return 'kg';
+    if (/(^|\.)bilibili\.com$/.test(hostname)) return 'bili';
+  } catch { /* 还在输入链接 */ }
+  return '';
+}
+
+function detectPlaylist(text: string) {
+  plError.value = '';
+  const id = playlistSource(text);
+  if (!id) return true;
+  if (!availableSources.value.some(s => s.id === id)) {
+    plError.value = '当前未启用这个平台，请换用其他平台的歌单。';
+    return false;
+  }
+  if (activeSource.value !== id) selectSource(id);
+  if (plMode.value !== 'id') changeMode('id');
+  return true;
+}
 
 /** 付费标记文案：1 会员曲，4 付费专辑，8 低音质可播。 */
 /** 当前歌单里付费专辑（fee=4）的曲目数。 */
@@ -188,10 +230,16 @@ function feeLabel(fee: number): string {
 }
 
 async function searchPlaylists(reset = true) {
-  if (plLoading.value) return;
+  if (sourceBusy.value) return;
   const q = plKeyword.value.trim();
-  if (!q) return ui.warn('输入歌单关键词、ID 或用户昵称');
-  if (reset) userPage.value = 1;
+  if (!q) {
+    plError.value = '请先输入歌单关键词、ID 或链接。';
+    return;
+  }
+  if (!detectPlaylist(q)) return;
+  if (reset) userPage.value = plSearchPage.value = 1;
+  trackPage.value = 1;
+  trackJump.value = '';
   users.value = [];
   plList.value = [];
   selectedUser.value = null;
@@ -217,13 +265,15 @@ async function searchPlaylists(reset = true) {
       plSearched.value = true;
     }
   } catch (e) {
-    ui.error(e instanceof Error ? e.message : '歌单加载失败');
+    plError.value = e instanceof Error ? e.message : '歌单加载失败';
   } finally {
     plLoading.value = false;
   }
 }
 
 async function openPlaylist(p: Playlist) {
+  if (playlistBusy.value) return;
+  plError.value = '';
   current.value = p;
   currentTracks.value = [];
   loadingTracks.value = true;
@@ -233,13 +283,13 @@ async function openPlaylist(p: Playlist) {
     currentTracks.value = one.tracks;
     trackPage.value = 1;
   } catch (e) {
-    ui.error(e instanceof Error ? e.message : '歌单曲目加载失败');
+    current.value = null;
+    plError.value = e instanceof Error ? e.message : '歌单曲目加载失败';
   } finally {
     loadingTracks.value = false;
   }
 }
 
-const batchPicking = ref(false);
 async function pickAll() {
   if (batchPicking.value) return;
   const candidates = currentTracks.value.filter((t) => !picked.value.has(t.id));
@@ -313,21 +363,27 @@ function loadRadio(id: string) {
       </button>
     </div>
 
+    <div
+      v-if="tab !== 'radio' && availableSources.length > 1"
+      class="mode-switch source-switch"
+      role="group"
+      aria-label="选择音乐源"
+    >
+      <button
+        v-for="s in availableSources"
+        :key="s.id"
+        type="button"
+        :class="{ on: activeSource === s.id }"
+        :aria-pressed="activeSource === s.id"
+        :disabled="sourceBusy"
+        @click="selectSource(s.id)"
+      >
+        {{ s.label }}
+      </button>
+    </div>
+
     <!-- 搜索点歌 -->
     <div v-show="tab === 'search'" class="pane">
-      <div v-if="availableSources.length > 1" class="mode-switch source-switch" aria-label="选择音乐源">
-        <button
-          v-for="s in availableSources"
-          :key="s.id"
-          type="button"
-          :class="{ on: activeSource === s.id }"
-          :aria-pressed="activeSource === s.id"
-          :disabled="searching"
-          @click="selectSource(s.id)"
-        >
-          {{ s.label }}
-        </button>
-      </div>
       <div class="row">
         <input
           v-model="keyword"
@@ -387,31 +443,34 @@ function loadRadio(id: string) {
 
     <!-- 导入歌单 -->
     <div v-show="tab === 'playlist'" class="pane">
-      <div class="mode-switch">
+      <div v-if="!isBiliSource" class="mode-switch">
         <button
           :class="{ on: plMode === 'search' }"
           @click="changeMode('search')"
-          :disabled="plLoading"
+          :disabled="playlistBusy"
         >
           搜歌单
         </button>
         <button
+          v-if="activeSource !== 'kg'"
           :class="{ on: plMode === 'user' }"
           @click="changeMode('user')"
-          :disabled="plLoading"
+          :disabled="playlistBusy"
         >
           搜用户昵称
         </button>
-        <button :class="{ on: plMode === 'id' }" @click="changeMode('id')" :disabled="plLoading">
+        <button :class="{ on: plMode === 'id' }" @click="changeMode('id')" :disabled="playlistBusy">
           按 ID / 链接
         </button>
       </div>
       <div class="row">
         <input
           v-model="plKeyword"
+          :disabled="sourceBusy"
+          @input="detectPlaylist(($event.target as HTMLInputElement).value)"
           class="input night"
           :placeholder="
-            plMode === 'user'
+            isBiliSource ? 'B 站视频 BV 号或链接' : plMode === 'user'
               ? '网易云用户昵称'
               : plMode === 'search'
                 ? '歌单关键词，例如：东方原曲'
@@ -423,14 +482,15 @@ function loadRadio(id: string) {
           class="go"
           type="button"
           aria-label="搜索歌单"
-          :disabled="plLoading"
+          :disabled="sourceBusy"
           @click="searchPlaylists()"
         >
           <Icon name="search" :size="17" />
         </button>
       </div>
 
-      <p v-if="plLoading" class="state">正在打开歌单…</p>
+      <p v-if="plError" class="playlist-error" role="alert">{{ plError }}</p>
+      <p v-else-if="plLoading" class="state">正在打开歌单…</p>
 
       <template v-if="plMode === 'user' && !current && !plLoading">
         <template v-if="!selectedUser">
@@ -571,7 +631,7 @@ function loadRadio(id: string) {
           <button type="button" :disabled="plSearchPage >= plSearchPages" @click="plSearchTurn(1)">下一页</button>
         </li>
       </ul>
-      <p v-if="!plLoading && !current && !plList.length && !plSearched" class="state">
+      <p v-if="!plError && !plLoading && !current && !plList.length && !plSearched" class="state">
         也可以切到「东方电台」，一键把整套东方歌单装进房间。
       </p>
     </div>
@@ -713,6 +773,7 @@ function loadRadio(id: string) {
 }
 .mode-switch {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   margin-bottom: 13px;
 }
@@ -725,6 +786,18 @@ function loadRadio(id: string) {
 .mode-switch .on {
   background: var(--paper-2);
   color: var(--green);
+}
+.source-switch {
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.source-switch button { font-size: 13px; padding: 7px 12px; }
+.source-switch .on { background: var(--green); color: white; }
+.playlist-error {
+  margin-top: 10px;
+  color: #a44038;
+  font-size: 13px;
+  overflow-wrap: anywhere;
 }
 .playlists {
   margin-top: 20px;

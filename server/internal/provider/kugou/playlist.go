@@ -4,12 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/hakrelin/music/server/internal/model"
+	"github.com/hakrelin/music/server/internal/provider/sharelink"
 )
 
 // 歌单支持：搜歌单 + 按 specialid 取详情。
@@ -66,11 +67,11 @@ type specialSongResp struct {
 	Data   struct {
 		Total int `json:"total"`
 		Info  []struct {
-			FileName string      `json:"filename"`
-			Hash     string      `json:"hash"`
-			Duration json.Number `json:"duration"`
-			AlbumID  flexID      `json:"album_id"`
-			AlbumName string     `json:"album_name"`
+			FileName  string      `json:"filename"`
+			Hash      string      `json:"hash"`
+			Duration  json.Number `json:"duration"`
+			AlbumID   flexID      `json:"album_id"`
+			AlbumName string      `json:"album_name"`
 		} `json:"info"`
 	} `json:"data"`
 }
@@ -120,12 +121,13 @@ func (p *Provider) SearchPlaylists(ctx context.Context, q string, page, size int
 	return out, resp.Data.Total, nil
 }
 
-// Playlist 取歌单详情。id 支持四种输入：
+// Playlist 取歌单详情。id 支持以下输入：
 //
 //	8525700                                      普通歌单 ID
 //	https://www.kugou.com/yy/special/single/8525700.html
 //	https://t1.kugou.com/xxxx                     分享短链（会跟 302 跳转解析）
-//	https://m.kugou.com/plist/list/collection_…  精选集 → 明确提示不支持
+//	https://m.kugou.com/plist/list/collection_…  精选集
+//	https://www.kugou.com/songlist/gcid_…/       网页分享歌单
 func (p *Provider) Playlist(ctx context.Context, id string) (model.Playlist, []model.Track, error) {
 	raw := strings.TrimSpace(id)
 	// 先解析输入（短链会跟 302），结果可能是 specialid 或 collection gid
@@ -196,69 +198,68 @@ func parseSpecialID(raw string) string {
 	return ""
 }
 
-// resolvePlaylistID 把各种输入统一成「specialid 或 collection gid」。
-//
-// 分享短链（t1.kugou.com/xxx）会 302 到 m.kugou.com/share/zlist.html?…，
-// 里面可能是普通歌单，也可能是精选集（global_collection_id=collection_3_…）；
-// 两种都返回，由 Playlist 决定走哪条链路。
-func (p *Provider) resolvePlaylistID(ctx context.Context, raw string) (string, error) {
-	if raw == "" {
-		return "", fmt.Errorf("酷狗歌单 ID 为空")
-	}
-	if gid := collectionGID(raw); gid != "" {
-		return gid, nil
-	}
-	if !strings.HasPrefix(raw, "http://") && !strings.HasPrefix(raw, "https://") {
-		id := parseSpecialID(raw)
-		if id == "" || id == "0" {
-			return "", fmt.Errorf("酷狗歌单 ID 不合法：%s", raw)
-		}
-		return id, nil
-	}
+// 网页版 gcid 将 collection 的四段数字分别写成 35 进制，
+// 以 z 分隔，结尾另有两个字符，不属于最后一段数字。
+var webCollection = regexp.MustCompile(`^gcid_([0-9a-y]+z[0-9a-y]+z[0-9a-y]+z[0-9a-y]+)[0-9a-f]{2}$`)
 
-	// 跟着 302 走，最多 3 跳；只看 Location，不下载页面。
-	link := raw
-	for hop := 0; hop < 3; hop++ {
-		next, err := p.nextHop(ctx, link)
+func webCollectionID(id string) (string, error) {
+	match := webCollection.FindStringSubmatch(id)
+	if match == nil {
+		return "", fmt.Errorf("酷狗歌单链接不完整，请重新复制")
+	}
+	parts := strings.Split(match[1], "z")
+	for i, part := range parts {
+		n, err := strconv.ParseUint(part, 35, 64)
 		if err != nil {
-			return "", fmt.Errorf("解析酷狗分享链接失败：%w", err)
+			return "", fmt.Errorf("酷狗歌单 ID 不合法")
 		}
-		if next == "" || next == link {
-			break
-		}
-		if gid := collectionGID(next); gid != "" {
-			return gid, nil
-		}
-		if id := specialIDFromURL(next); id != "" {
-			return id, nil
-		}
-		link = next
+		parts[i] = strconv.FormatUint(n, 10)
 	}
-	if gid := collectionGID(link); gid != "" {
-		return gid, nil
-	}
-	if id := specialIDFromURL(link); id != "" {
-		return id, nil
-	}
-	return "", fmt.Errorf("这个酷狗链接里没找到歌单 ID，请用「www.kugou.com/yy/special/single/<ID>.html」这种歌单链接")
+	return "collection_" + strings.Join(parts, "_"), nil
 }
 
-// nextHop 发一次不跟随跳转的请求，返回 Location（没有就返回空）。
-func (p *Provider) nextHop(ctx context.Context, link string) (string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, link, nil)
-	if err != nil {
-		return "", err
+func (p *Provider) resolvePlaylistID(ctx context.Context, raw string) (string, error) {
+	raw = sharelink.Extract(raw)
+	if strings.HasPrefix(raw, "gcid_") {
+		return webCollectionID(raw)
 	}
-	req.Header.Set("User-Agent", deviceUA)
-	req.Header.Set("Referer", "https://m.kugou.com/")
-	client := *p.client
-	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	resp, err := client.Do(req)
-	if err != nil {
-		return "", err
+	if !strings.Contains(raw, "://") {
+		if gid := collectionGID(raw); gid != "" && gid == raw {
+			return gid, nil
+		}
+		if id := parseSpecialID(raw); id != "" && id == raw {
+			return id, nil
+		}
+		return "", fmt.Errorf("请粘贴酷狗歌单链接或歌单 ID")
 	}
-	defer resp.Body.Close()
-	return strings.TrimSpace(resp.Header.Get("Location")), nil
+	u, err := url.Parse(raw)
+	for hop := 0; err == nil && hop <= 3; hop++ {
+		if u.User != nil || (u.Scheme != "http" && u.Scheme != "https") {
+			break
+		}
+		host := strings.ToLower(u.Host)
+		if host != "kugou.com" && !strings.HasSuffix(host, ".kugou.com") {
+			break
+		}
+		path := strings.TrimSuffix(u.Path, "/")
+		if strings.HasPrefix(path, "/songlist/gcid_") {
+			return webCollectionID(strings.TrimPrefix(path, "/songlist/"))
+		}
+		if gid := u.Query().Get("global_collection_id"); strings.HasPrefix(gid, "gcid_") {
+			return webCollectionID(gid)
+		}
+		if gid := collectionGID(u.String()); gid != "" {
+			return gid, nil
+		}
+		if id := specialIDFromURL(u.String()); id != "" {
+			return id, nil
+		}
+		if hop == 3 {
+			break
+		}
+		u, err = sharelink.Next(ctx, p.client, u, deviceUA)
+	}
+	return "", fmt.Errorf("这个酷狗链接里没找到歌单 ID，请重新复制歌单分享链接")
 }
 
 // collectionGID 从链接或 ID 里抽出 collection_… 标识。

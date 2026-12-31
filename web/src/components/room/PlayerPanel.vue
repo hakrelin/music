@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import Icon from '@/components/Icon.vue';
 import LyricScroller from './LyricScroller.vue';
+import ImmersivePlayer from './ImmersivePlayer.vue';
 import { useRoomStore } from '@/stores/room';
 import { usePlayerStore } from '@/stores/player';
 import { useUiStore } from '@/stores/ui';
@@ -12,6 +13,7 @@ const ui = useUiStore();
 const track = computed(() => room.current);
 const lines = computed(() => parseLrc(track.value?.lyric));
 const broken = ref(false);
+const immersive = ref(false);
 watch(
   () => track.value?.cover,
   () => (broken.value = false),
@@ -31,6 +33,9 @@ watch(
         @click="ui.toggleRoomDisplay('coverVisible')"
       >
         {{ ui.coverVisible ? '隐藏封面' : '显示封面' }}
+      </button>
+      <button class="immersive-toggle" aria-haspopup="dialog" @click="immersive = true">
+        <Icon name="expand" :size="15" />沉浸模式
       </button>
     </div>
     <div v-if="ui.coverVisible" class="album-stage">
@@ -66,9 +71,11 @@ watch(
       /></span>
     </div>
   </section>
+  <ImmersivePlayer v-if="immersive" @close="immersive = false" />
 </template>
 <style scoped>
 .listening {
+  container-type: inline-size;
   height: 100%;
   min-height: 0;
   display: flex;
@@ -102,8 +109,7 @@ watch(
 .auto-label {
   margin-left: auto;
 }
-.cover-toggle {
-  margin-left: auto;
+.cover-toggle, .immersive-toggle {
   padding: 6px 10px;
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -111,6 +117,21 @@ watch(
   color: var(--ink-soft);
   font-size: 12px;
   white-space: nowrap;
+}
+.cover-toggle { margin-left: auto; }
+.immersive-toggle {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--green-2);
+  background: var(--sage);
+  border-color: var(--sage-2);
+}
+.immersive-toggle:hover { background: var(--sage-2); }
+@container (max-width: 350px) {
+  .listening-label { gap: 5px; }
+  .auto-label { display: none; }
+  .cover-toggle, .immersive-toggle { padding: 7px; }
 }
 .cover-toggle:hover {
   background: var(--sage);

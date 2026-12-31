@@ -502,6 +502,72 @@ test('网易云节点 403 时改连等价 CDN，保留签名路径且恢复播�
   );
 });
 
+test('沉浸模式复用当前播放，支持频谱、暂停与投票切歌', async ({ page, request }, testInfo) => {
+  await observeAudio(page);
+  await joined(page, await create(request, '幻想乡电台'));
+  await search(page, '竹林');
+  await page.locator('.track').first().getByRole('button', { name: '点歌' }).click();
+  await page.keyboard.press('Escape');
+  await ensurePlaying(page);
+  const open = page.getByRole('button', { name: '沉浸模式', exact: true });
+  const dialog = page.getByRole('dialog', { name: '沉浸模式' });
+  await page.evaluate(() => {
+    window.__initial = window.__testAudio;
+    window.__initial.addEventListener('loadstart', () => window.__reloaded = true);
+  });
+  await open.click();
+  await expect(dialog.getByRole('heading')).toHaveText('月下竹林');
+  await expect(dialog.getByText('实时频谱')).toBeVisible();
+  await expect.poll(() => page.evaluate(() => window.__testAudio.currentTime)).toBeGreaterThan(1);
+  for (const [width, height] of [[1440, 810], [390, 844], [320, 568], [667, 375]]) {
+    await page.setViewportSize({ width, height });
+    await expect.poll(() => dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await page.screenshot({ path: testInfo.outputPath('immersive-' + width + '.png') });
+    await expect(dialog.getByRole('button', { name: '暂停收听' })).toBeInViewport({ ratio: 1 });
+  }
+  await dialog.getByRole('button', { name: '暂停收听' }).click();
+  await expect.poll(() => page.evaluate(() => window.__testAudio.paused)).toBe(true);
+  await dialog.getByRole('button', { name: '开始同步收听' }).click();
+  await dialog.getByRole('button', { name: '静音', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.__testAudio.muted)).toBe(true);
+  await dialog.getByRole('button', { name: '取消静音' }).click();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(open).toBeFocused();
+  expect(await page.evaluate(() => window.__testAudio === window.__initial && !window.__reloaded
+    && !window.__testAudio.paused && window.__testAudio.currentTime >= 1)).toBe(true);
+  await page.setViewportSize({ width: 1440, height: 810 });
+  await search(page, '红魔馆');
+  await page.locator('.track').first().getByRole('button', { name: '点歌' }).click();
+  await page.keyboard.press('Escape');
+  await open.click();
+  await expect(dialog.getByText('实时频谱')).toBeVisible();
+  await dialog.getByRole('button', { name: '投票切歌' }).click();
+  await expect(dialog.getByRole('heading')).toHaveText('红魔馆的午后');
+  await expect(dialog.getByText('实时频谱')).toBeVisible();
+  await dialog.getByRole('button', { name: '退出沉浸模式' }).click();
+  await expect(dialog).toHaveCount(0);
+});
+
+test('沉浸模式在无法读取音频时仍可播放，窄屏可以退出', async ({ page, request }) => {
+  await page.addInitScript(() => {
+    HTMLMediaElement.prototype.captureStream = () => { throw new DOMException('Restricted', 'SecurityError'); };
+  });
+  await observeAudio(page);
+  await joined(page, await create(request));
+  await search(page);
+  await page.locator('.track').first().getByRole('button', { name: '点歌' }).click();
+  await page.keyboard.press('Escape');
+  await ensurePlaying(page);
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.getByRole('button', { name: '沉浸模式', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: '沉浸模式' });
+  await expect(dialog.getByText('播放动效')).toBeVisible();
+  await expect.poll(() => page.evaluate(() => window.__testAudio.currentTime)).toBeGreaterThan(0.5);
+  await dialog.getByRole('button', { name: '退出沉浸模式' }).click();
+  await expect(dialog).toHaveCount(0);
+});
+
 test('点歌成功提示在弹窗上方，拒绝点歌只显示失败', async ({ page, request }) => {
   const id = await create(request, '点歌反馈');
   await joined(page, id);

@@ -316,9 +316,9 @@ func (p *Provider) searchPlaylistsLegacy(ctx context.Context, q string, page, si
 // 实测 v3/playlist/detail 的 playlist.tracks 只有 20 首（即使 n=1000），
 // 所以以 trackIds 为准：直接批量取 song/detail 补第一批，再按 trackIds 顺序重排。
 func (p *Provider) Playlist(ctx context.Context, id string) (model.Playlist, []model.Track, error) {
-	playlistID, err := parseNumericID(id)
+	playlistID, err := p.resolvePlaylistID(ctx, id)
 	if err != nil {
-		return model.Playlist{}, nil, fmt.Errorf("netease.Playlist: %w", err)
+		return model.Playlist{}, nil, err
 	}
 	var resp struct {
 		Playlist   *wyPlaylist   `json:"playlist"`
@@ -326,17 +326,21 @@ func (p *Provider) Playlist(ctx context.Context, id string) (model.Playlist, []m
 	}
 	// n=1000 让接口尽量多回曲目；s=8 是网页端沿用的参数字节位，缺它返回更少。
 	if err := p.weapi(ctx, "v3/playlist/detail", map[string]any{"id": playlistID, "n": 1000, "s": 8}, &resp); err != nil {
-		return model.Playlist{}, nil, fmt.Errorf("netease.Playlist(%s): %w", id, err)
+		var apiErr *weapiError
+		if errors.As(err, &apiErr) && apiErr.Code == 404 {
+			return model.Playlist{}, nil, errors.New("网易云歌单不存在或未公开，请检查分享链接")
+		}
+		return model.Playlist{}, nil, errors.New("暂时无法读取网易云歌单，请稍后重试")
 	}
 	if resp.Playlist == nil {
-		return model.Playlist{}, nil, fmt.Errorf("netease.Playlist(%s): 歌单不存在或不可见", id)
+		return model.Playlist{}, nil, errors.New("网易云歌单不存在或未公开，请检查分享链接")
 	}
 
 	pl := resp.Playlist.toModel()
 	tracks, fillErr := p.playlistTracks(ctx, resp.Playlist, resp.Privileges)
 	if fillErr != nil {
 		if len(tracks) == 0 {
-			return pl, nil, fmt.Errorf("netease.Playlist(%s): %w", id, fillErr)
+			return pl, nil, errors.New("暂时无法读取网易云歌单曲目，请稍后重试")
 		}
 		// 详情接口已经带回部分曲目时降级返回，别让整个歌单不可用。
 	}

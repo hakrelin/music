@@ -5,9 +5,25 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 )
+
+type shortLinkTransport struct{ target *url.URL }
+
+func (tr shortLinkTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.Host == "t1.kugou.com" {
+		req = req.Clone(req.Context())
+		req.URL.Scheme, req.URL.Host = tr.target.Scheme, tr.target.Host
+	}
+	return http.DefaultTransport.RoundTrip(req)
+}
+
+func mockShortLink(p *Provider, srv *httptest.Server) {
+	u, _ := url.Parse(srv.URL)
+	p.client.Transport = shortLinkTransport{u}
+}
 
 // 分享短链 → 302 到普通歌单页 → 解析出 specialid 并取到曲目。
 func TestPlaylistResolvesShortLink(t *testing.T) {
@@ -32,7 +48,8 @@ func TestPlaylistResolvesShortLink(t *testing.T) {
 	p := New(Config{})
 	p.mobileBase = songs.URL
 
-	pl, tracks, err := p.Playlist(context.Background(), short.URL+"/abc")
+	mockShortLink(p, short)
+	pl, tracks, err := p.Playlist(context.Background(), "https://t1.kugou.com/abc")
 	if err != nil {
 		t.Fatalf("Playlist: %v", err)
 	}
@@ -60,7 +77,8 @@ func TestPlaylistShortLinkToCollection(t *testing.T) {
 
 	p := New(Config{})
 	p.gatewayBase = gw.URL
-	pl, tracks, err := p.Playlist(context.Background(), short.URL+"/1eVt1e9G8V2")
+	mockShortLink(p, short)
+	pl, tracks, err := p.Playlist(context.Background(), "https://t1.kugou.com/1eVt1e9G8V2")
 	if err != nil {
 		t.Fatalf("Playlist: %v", err)
 	}
@@ -117,7 +135,8 @@ func TestPlaylistUnknownLinkHint(t *testing.T) {
 	defer srv.Close()
 
 	p := New(Config{})
-	_, _, err := p.Playlist(context.Background(), srv.URL+"/whatever")
+	mockShortLink(p, srv)
+	_, _, err := p.Playlist(context.Background(), "https://t1.kugou.com/whatever")
 	if err == nil || !strings.Contains(err.Error(), "没找到歌单 ID") {
 		t.Fatalf("提示不对: %v", err)
 	}
@@ -127,7 +146,10 @@ func TestPlaylistUnknownLinkHint(t *testing.T) {
 func TestResolvePlaylistIDForms(t *testing.T) {
 	p := New(Config{})
 	cases := map[string]string{
-		"8525700":                                                "8525700",
+		"8525700": "8525700",
+		"https://www.kugou.com/songlist/gcid_3zi4luitzfz082/":                "collection_3_952334034_15_0",
+		"分享歌单 https://www.kugou.com/songlist/gcid_3zfk6p10z4z0cf?from=1 快来听": "collection_3_818128535_4_0",
+		"gcid_3zi4luitzfz082": "collection_3_952334034_15_0",
 		"https://www.kugou.com/yy/special/single/8525700.html":   "8525700",
 		"https://m.kugou.com/plist/list/123456?json=true":        "123456",
 		"http://www.kugou.com/yy/special/single/539039.html?x=1": "539039",
@@ -139,6 +161,32 @@ func TestResolvePlaylistIDForms(t *testing.T) {
 		}
 		if got != want {
 			t.Fatalf("%q → %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestWebCollectionLink(t *testing.T) {
+	short := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "https://www.kugou.com/songlist/gcid_3zi4luitzfz082/", http.StatusFound)
+	}))
+	defer short.Close()
+	gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("global_collection_id") != "collection_3_952334034_15_0" {
+			t.Error("wrong collection")
+		}
+		fmt.Fprint(w, `{"status":1,"data":{"count":1,"songs":[{"name":"演示","hash":"abc"}]}}`)
+	}))
+	defer gw.Close()
+	p := New(Config{})
+	mockShortLink(p, short)
+	p.gatewayBase = gw.URL
+	_, tracks, err := p.Playlist(context.Background(), "https://t1.kugou.com/example")
+	if err != nil || len(tracks) != 1 || tracks[0].Source != "kg" {
+		t.Fatalf("playlist: %v, %v", tracks, err)
+	}
+	for _, raw := range []string{"gcid_3zi4luitzfz082oops", "https://www.kugou.com/songlist/gcid_bad/", "https://notkugou.com/songlist/gcid_3zi4luitzfz082/"} {
+		if _, err := p.resolvePlaylistID(context.Background(), raw); err == nil {
+			t.Errorf("accepted %q", raw)
 		}
 	}
 }
