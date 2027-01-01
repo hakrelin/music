@@ -2,7 +2,7 @@
 //
 // 路由划分（docs §3）：
 //   - /api/** 全是 JSON（WS 与音频流除外），错误统一 {"error":{"code","message"}}；
-//   - 其余路径是 SPA：命中真实文件就发文件，否则 fallback 到 index.html。
+//   - 静态文件按路径提供，缺失的 assets 返回 404，其余前端路由回退到 index.html。
 package httpapi
 
 import (
@@ -512,6 +512,12 @@ func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
 	// 先尝试真实文件（assets/xxx.js、favicon.svg……）。
 	if data, err := fs.ReadFile(s.static, name); err == nil {
 		s.serveFile(w, r, name, data)
+		return
+	}
+	// 旧标签页可能引用上个版本的分包，不能把 HTML 当成脚本返回。
+	if strings.HasPrefix(name, "assets/") {
+		w.Header().Set("Cache-Control", "no-store")
+		http.NotFound(w, r)
 		return
 	}
 	// 未知路径交给 SPA 路由（vue-router history 模式）。

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch, type Component } from 'vue';
 import { useRoute } from 'vue-router';
 import SiteHeader from '@/components/SiteHeader.vue';
 import AppDialog from '@/components/AppDialog.vue';
@@ -19,13 +19,41 @@ const room = useRoomStore();
 const player = usePlayerStore();
 const rooms = useRoomsStore();
 const ui = useUiStore();
-const KtvStage = defineAsyncComponent(() => import('@/components/room/KtvStage.vue'));
+const KtvStage = shallowRef<Component>();
 const joiningKtv = ref(false);
+const ktvLoadFailed = ref(false);
+function reloadRoom() {
+  window.location.reload();
+}
 async function enterKtv() {
+  if (joiningKtv.value || !room.socket) return;
+  const socket = room.socket;
   joiningKtv.value = true;
-  try { await room.ktvAction('enter'); }
-  catch (e) { ui.warn(e instanceof Error ? e.message : 'KTV 暂不可用'); }
-  finally { joiningKtv.value = false; }
+  ktvLoadFailed.value = false;
+  let timeout: number | undefined;
+  try {
+    // A deployment can invalidate this tab's lazy chunk. Keep listening and
+    // don't occupy a place on stage until both the script and CSS are ready.
+    if (!KtvStage.value) {
+      const stage = await Promise.race([
+        import('@/components/room/KtvStage.vue'),
+        new Promise<never>((_, reject) => {
+          timeout = window.setTimeout(() => reject(new Error('KTV 加载超时')), 15000);
+        }),
+      ]);
+      KtvStage.value = stage.default;
+    }
+    if (room.socket === socket && room.joined && room.connected && room.ktvEnabled) {
+      await room.ktvAction('enter');
+    }
+  } catch (e) {
+    if (room.socket !== socket) return;
+    if (!KtvStage.value) ktvLoadFailed.value = true;
+    else ui.warn(e instanceof Error ? e.message : 'KTV 暂不可用');
+  } finally {
+    window.clearTimeout(timeout);
+    joiningKtv.value = false;
+  }
 }
 const settingsOpen = ref(false);
 const searchOpen = ref(false);
@@ -130,7 +158,7 @@ watch(
         <div class="room-actions">
           <button v-if="room.ktvEnabled && !room.ktv.joined" class="ktv-entry" :class="{ on: room.ktv.active }"
             :disabled="joiningKtv || !room.connected" @click="enterKtv">
-            <span v-if="room.ktv.active"></span>KTV
+            <span v-if="room.ktv.active"></span>{{ joiningKtv ? '加载中…' : 'KTV' }}
           </button>
           <button v-if="room.ktv.active && !room.ktv.joined && room.isAdmin && (room.ktv.count || 0) >= 9"
             class="btn btn-sm" @click="room.ktvAction('close')">结束 KTV</button>
@@ -158,8 +186,12 @@ watch(
           </button>
         </div>
       </div>
-      <KtvStage v-if="room.ktv.joined" />
+      <component v-if="room.ktv.joined && KtvStage" :is="KtvStage" />
       <template v-else>
+      <div v-if="room.ktvEnabled && ktvLoadFailed" class="play-notice failed" role="alert">
+        <span>KTV 加载失败，可能是页面已更新或网络异常。你可以继续听歌。</span>
+        <button @click="reloadRoom">刷新页面</button>
+      </div>
       <div v-if="player.blocked" class="play-notice">
         <span><Icon name="volume" :size="15" />浏览器需要你点击一次，才能开始播放。</span
         ><button @click="player.play()">开始收听 <Icon name="play" :size="12" /></button>

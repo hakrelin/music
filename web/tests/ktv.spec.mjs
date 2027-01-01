@@ -132,6 +132,32 @@ test('KTV 双音源搜索、自动匹配、手动纠正及清空', async ({ page
   expect(calls).toEqual(['wy','bili'].flatMap(s=>[[s,'校准 伴奏'],['wy','校准'],['wy','校准新版']]));
 });
 
+test('KTV 分包丢失时保留播放器，刷新后可以正常加入', async ({ page, context, request }) => {
+  test.skip(!process.env.E2E_KTV, '设置 E2E_KTV=1 使用测试语音凭据');
+  await returningListener(context);
+  const { id } = await (await request.post('/api/rooms', { data: { name: '跨版本加载 ' + Date.now() } })).json();
+  const entries = [];
+  page.on('websocket', ws => ws.on('framesent', ({ payload }) => {
+    if (String(payload).includes('"ktv.enter"')) entries.push(payload);
+  }));
+  await page.route('**/KtvStage.vue*', r => r.fulfill({
+    contentType: 'text/html', body: '<!doctype html><title>outdated</title>',
+  }), { times: 1 });
+  await page.goto('/room/' + id);
+  const entry = page.getByRole('button', { name: 'KTV', exact: true });
+  await entry.click();
+  await expect(page.getByRole('alert')).toContainText('KTV 加载失败');
+  await expect(page.getByRole('button', { name: '沉浸模式' })).toBeVisible();
+  await expect(entry).toBeEnabled();
+  expect(entries).toHaveLength(0);
+  await page.getByRole('button', { name: '刷新页面' }).click();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await entry.click();
+  await expect(page.getByRole('button', { name: '我要排麦' })).toBeVisible();
+  expect(entries).toHaveLength(1);
+  await page.getByRole('button', { name: '退出 KTV' }).click();
+});
+
 test('后台切换 KTV 即时同步到已连接房间并保留开关状态', async ({ page, context, request }) => {
   test.skip(!process.env.E2E_KTV, '设置 E2E_KTV=1 使用测试语音凭据');
   await returningListener(context);
