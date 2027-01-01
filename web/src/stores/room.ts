@@ -200,6 +200,10 @@ export const useRoomStore = defineStore('room', {
         case 'nick.restored':
           if (this.self && typeof msg.nick === 'string') this.self.nick = msg.nick;
           break;
+        case 'ktv.enabled':
+          this.ktvEnabled = msg.enabled === true;
+          if (!this.ktvEnabled) this.ktv = { active: false };
+          break;
         case 'ktv.state':
           this.ktv = msg as unknown as KtvState;
           break;

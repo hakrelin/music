@@ -24,6 +24,11 @@ import (
 
 func newTestServer(t *testing.T) (*Server, http.Handler, string) {
 	t.Helper()
+	return newTestServerWithKTV(t, nil)
+}
+
+func newTestServerWithKTV(t *testing.T, ktv *hub.KTVService) (*Server, http.Handler, string) {
+	t.Helper()
 	dir := t.TempDir()
 	secPath := filepath.Join(dir, "secrets.json")
 
@@ -43,6 +48,7 @@ func newTestServer(t *testing.T) (*Server, http.Handler, string) {
 	reg.Register(biliP)
 
 	h := hub.New(hub.Options{
+		KTV:             ktv,
 		Version:         "test",
 		Registry:        reg,
 		PrimaryProvider: "demo",
@@ -89,6 +95,51 @@ func doJSON(t *testing.T, h http.Handler, method, path string, body any, cookies
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	return rec
+}
+
+func TestAdminKTVSwitch(t *testing.T) {
+	const path = "/api/admin/config/ktv"
+	login := func(handler http.Handler) *http.Cookie {
+		rec := doJSON(t, handler, http.MethodPost, "/api/admin/login", map[string]string{"password": "root-secret"})
+		return rec.Result().Cookies()[0]
+	}
+	_, disabled, _ := newTestServer(t)
+	body := map[string]bool{"enabled": true}
+	if rec := doJSON(t, disabled, http.MethodPost, path, body, login(disabled)); rec.Code != http.StatusConflict {
+		t.Fatal("不能在没有凭据时启用 KTV")
+	}
+	ktv, err := hub.NewKTVService("test", strings.Repeat("x", 40))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, handler, file := newTestServerWithKTV(t, ktv)
+	if rec := doJSON(t, handler, http.MethodPost, path, body); rec.Code != http.StatusUnauthorized {
+		t.Fatal("开关需要后台登录")
+	}
+	cookie := login(handler)
+	if rec := doJSON(t, handler, http.MethodPost, path, map[string]bool{}, cookie); rec.Code != http.StatusBadRequest {
+		t.Fatal("不能缺省 enabled")
+	}
+	for _, enabled := range []bool{false, true} {
+		body["enabled"] = enabled
+		rec := doJSON(t, handler, http.MethodPost, path, body, cookie)
+		if rec.Code != http.StatusOK || s.hub.KTVEnabled() != enabled {
+			t.Fatalf("开关未生效 %d", rec.Code)
+		}
+		sec, exists, err := config.LoadSecrets(file)
+		if err != nil || !exists {
+			t.Fatal("开关未保存", err)
+		}
+		cfg := config.Default()
+		config.ApplySecrets(&cfg, sec.Clone())
+		if cfg.KTVEnabled != enabled {
+			t.Fatal("重新加载配置后开关未保留")
+		}
+	}
+	s.meta.SecretsPath = filepath.Join(file, "invalid")
+	if rec := doJSON(t, handler, http.MethodPost, path, map[string]bool{"enabled": false}, cookie); rec.Code != 500 || !s.hub.KTVEnabled() {
+		t.Fatal("保存失败不能改变运行状态")
+	}
 }
 
 func TestAdminAuthConfigPersistenceAndHotReload(t *testing.T) {

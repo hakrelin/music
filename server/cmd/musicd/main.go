@@ -172,6 +172,7 @@ func run() error {
 		StickerURL:      stickerURL,
 		StickerDelete:   stickerDelete,
 	})
+	h.SetKTVEnabled(cfg.KTVEnabled)
 	h.StartBuiltinRooms()
 
 	go h.Run(ctx)

@@ -13,6 +13,26 @@ import (
 // the one active stage across rooms; never acquire a Room lock while holding it.
 const ktvCapacity = 9
 
+func (h *Hub) KTVConfigured() bool { return h.ktv != nil }
+func (h *Hub) KTVEnabled() bool    { return h.ktv != nil && !h.ktv.disabled.Load() }
+
+// Called at startup or under the admin configuration lock. Block new joins
+// before closing the stage, then update everyone without reconnecting.
+func (h *Hub) SetKTVEnabled(enabled bool) {
+	if h.ktv == nil || h.ktv.disabled.Swap(!enabled) == !enabled {
+		return
+	}
+	msg := mustJSON(map[string]any{"t": "ktv.enabled", "enabled": enabled})
+	for _, r := range h.roomList() {
+		r.mu.Lock()
+		if !enabled && r.ktv != nil {
+			r.closeKTVLocked()
+		}
+		r.broadcastLocked(msg)
+		r.mu.Unlock()
+	}
+}
+
 type ktvStage struct {
 	members            map[*Client]string // per-entry media identity, independent of the room nickname
 	line               []*Client
@@ -137,7 +157,7 @@ func (c *Client) handleKTV(m *inMsg) {
 	defer r.mu.Unlock()
 	fail := func(msg string) { c.sendErrorCode("ktv", msg, m.Req) }
 	svc := r.hub.ktv
-	if svc == nil || !c.joined || r.closed {
+	if !r.hub.KTVEnabled() || !c.joined || r.closed {
 		fail("KTV 暂未开放")
 		return
 	}

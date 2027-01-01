@@ -334,17 +334,20 @@ func (h *Hub) StartBuiltinRooms() {
 	}
 }
 
-// tick 是一次房间巡检：推进播放、补电台队列，最后回收空房。
-func (h *Hub) tick() {
-	now := h.Now()
+func (h *Hub) roomList() []*Room {
 	h.mu.RLock()
 	rooms := make([]*Room, 0, len(h.rooms))
 	for _, r := range h.rooms {
 		rooms = append(rooms, r)
 	}
 	h.mu.RUnlock()
+	return rooms
+}
 
-	for _, r := range rooms {
+// tick 是一次房间巡检：推进播放、补电台队列，最后回收空房。
+func (h *Hub) tick() {
+	now := h.Now()
+	for _, r := range h.roomList() {
 		r.mu.Lock()
 		if r.closed {
 			r.mu.Unlock()
@@ -411,12 +414,7 @@ func (h *Hub) reapIdle() {
 
 // Rooms 返回房间列表（按内置/电台/在线数排序）。
 func (h *Hub) Rooms() []model.RoomSummary {
-	h.mu.RLock()
-	rooms := make([]*Room, 0, len(h.rooms))
-	for _, r := range h.rooms {
-		rooms = append(rooms, r)
-	}
-	h.mu.RUnlock()
+	rooms := h.roomList()
 
 	out := make([]model.RoomSummary, 0, len(rooms))
 	for _, r := range rooms {

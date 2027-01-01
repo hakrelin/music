@@ -47,6 +47,7 @@ func (s *Server) registerAdminRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/admin/config/auth", s.requireAdmin(s.handleAdminSaveAuth))
 	mux.HandleFunc("POST /api/admin/config/netease", s.requireAdmin(s.handleAdminSaveNetease))
 	mux.HandleFunc("POST /api/admin/config/bilibili", s.requireAdmin(s.handleAdminSaveBilibili))
+	mux.HandleFunc("POST /api/admin/config/ktv", s.requireAdmin(s.handleAdminSaveKTV))
 	mux.HandleFunc("POST /api/admin/config/storage", s.requireAdmin(s.handleAdminSaveStorage))
 	mux.HandleFunc("POST /api/admin/config/keys", s.requireAdmin(s.handleAdminSaveKeys))
 
@@ -299,6 +300,7 @@ func (s *Server) buildAdminConfigSnapshot() map[string]any {
 
 	return map[string]any{
 		"version":         s.version,
+		"ktv":             map[string]bool{"configured": s.hub.KTVConfigured(), "enabled": s.hub.KTVEnabled()},
 		"secretsFile":     meta.SecretsPath,
 		"secretsExists":   meta.SecretsExists,
 		"secretsWritable": config.CheckWritable(meta.SecretsPath),
@@ -542,6 +544,33 @@ func (s *Server) handleAdminSaveNetease(w http.ResponseWriter, r *http.Request) 
 	}
 	s.log.Info("网易云 Cookie 已更新", "configured", cfg.NeteaseCookie != "")
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "config": s.buildAdminConfigSnapshot()})
+}
+
+func (s *Server) handleAdminSaveKTV(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if err := decodeJSON(r, &req); err != nil || req.Enabled == nil {
+		writeError(w, http.StatusBadRequest, "bad_request", "请选择开启或关闭 KTV")
+		return
+	}
+	if !s.hub.KTVConfigured() {
+		writeError(w, http.StatusConflict, "ktv_unconfigured", "请先在服务器配置 LiveKit 语音服务")
+		return
+	}
+	cfg, err := s.mutateSecrets(r, func(cfg config.Config) {
+		s.hub.SetKTVEnabled(cfg.KTVEnabled)
+	}, func(sec *config.Secrets, cfg *config.Config) error {
+		sec.KTVEnabled = config.BoolPtr(*req.Enabled)
+		cfg.KTVEnabled = *req.Enabled
+		return nil
+	})
+	if err != nil {
+		writeAdminSaveError(w, "保存 KTV 设置失败", err)
+		return
+	}
+	s.log.Info("KTV 开关已更新", "enabled", cfg.KTVEnabled)
+	writeJSON(w, http.StatusOK, map[string]bool{"enabled": cfg.KTVEnabled})
 }
 
 func (s *Server) handleAdminSaveBilibili(w http.ResponseWriter, r *http.Request) {

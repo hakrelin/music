@@ -168,6 +168,7 @@ export interface AdminCacheStats {
 }
 
 export interface AdminConfigSnapshot {
+  ktv: { configured: boolean; enabled: boolean };
   version: string;
   secretsFile: string;
   secretsExists: boolean;

@@ -56,6 +56,25 @@ func TestKTVLyricForMembersOnly(t *testing.T) {
 	}
 }
 
+func TestKTVSwitchReleasesStageAndBlocksReentry(t *testing.T) {
+	r := testKTVRoom(t)
+	h := r.hub
+	h.rooms["room"] = r
+	a := joinNickTest(t, r, "听众")
+	ktvRequest(t, a, "enter", inMsg{}, true)
+	ktvRequest(t, a, "wait", inMsg{}, true)
+	h.SetKTVEnabled(false)
+	if h.KTVEnabled() || r.ktv != nil || h.ktv.owner.Load() != nil || !a.joined {
+		t.Fatal("关闭 KTV 应释放舞台、保留普通房间连接")
+	}
+	ktvRequest(t, a, "enter", inMsg{}, false)
+	h.SetKTVEnabled(true)
+	ktvRequest(t, a, "enter", inMsg{}, true)
+	if len(r.ktv.line) != 0 {
+		t.Fatal("重新启用后不应恢复旧麦序")
+	}
+}
+
 func TestKTVStageLimitAndDisconnect(t *testing.T) {
 	r := testKTVRoom(t)
 	other := newRoom(r.hub, "other", "其他", "")

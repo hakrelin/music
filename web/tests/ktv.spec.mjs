@@ -132,6 +132,39 @@ test('KTV 双音源搜索、自动匹配、手动纠正及清空', async ({ page
   expect(calls).toEqual(['wy','bili'].flatMap(s=>[[s,'校准 伴奏'],['wy','校准'],['wy','校准新版']]));
 });
 
+test('后台切换 KTV 即时同步到已连接房间并保留开关状态', async ({ page, context, request }) => {
+  test.skip(!process.env.E2E_KTV, '设置 E2E_KTV=1 使用测试语音凭据');
+  await returningListener(context);
+  const { id } = await (await request.post('/api/rooms', { data: { name: '开关测试 ' + Date.now() } })).json();
+  await page.goto('/room/' + id);
+  const entry = page.getByRole('button', { name: 'KTV', exact: true });
+  await entry.click();
+  await page.getByRole('button', { name: '我要排麦' }).click();
+  await expect(page.getByText('轮到你了')).toBeVisible();
+  const admin = await context.newPage();
+  await admin.setViewportSize({ width: 360, height: 780 });
+  await admin.goto('/admin');
+  await admin.locator('.gate-form input').fill('test-room-owner');
+  await admin.getByRole('button', { name: '登录管理后台' }).click();
+  const toggle = admin.getByRole('switch', { name: '房间 KTV' });
+  await expect(toggle).toBeChecked();
+  admin.once('dialog', d => d.dismiss());
+  await toggle.click();
+  await expect(toggle).toBeChecked();
+  admin.once('dialog', d => d.accept());
+  await toggle.click();
+  await expect(toggle).not.toBeChecked();
+  await expect(page.getByRole('button', { name: '沉浸模式' })).toBeVisible();
+  await expect(entry).toHaveCount(0);
+  await admin.reload();
+  await expect(toggle).toHaveAttribute('aria-checked', 'false');
+  await toggle.click();
+  await expect(entry).toBeVisible();
+  await entry.click();
+  await expect(page.getByRole('button', { name: '我要排麦' })).toBeVisible();
+  await admin.close();
+});
+
 test('KTV 排麦不主动开麦，拒绝麦克风权限后可退出并回到普通房间', async ({ page, context, request }) => {
   await returningListener(context);
   await page.setViewportSize({ width: 360, height: 740 });

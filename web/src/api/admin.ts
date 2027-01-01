@@ -64,6 +64,11 @@ export const adminApi = {
       body: '{}',
     }),
   config: () => adminFetch<AdminConfigSnapshot>('/config'),
+  saveKtv: (enabled: boolean) =>
+    adminFetch<{ enabled: boolean }>('/config/ktv', {
+      method: 'POST',
+      body: JSON.stringify({ enabled }),
+    }),
 
   saveAuth: (body: { rootPassword?: string; adminPassword?: string }) =>
     adminFetch<{ ok: boolean; config: AdminConfigSnapshot }>('/config/auth', {

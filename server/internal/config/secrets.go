@@ -17,6 +17,7 @@ import (
 // 与「在管理后台里显式清空/关闭」——这样即使只读的 /etc/musicd/config.json 里留着旧
 // Cookie，管理员在后台退出登录后重启也不会被旧配置复活。
 type Secrets struct {
+	KTVEnabled  *bool             `json:"ktvEnabled,omitempty"`
 	Version     int               `json:"version"`
 	Auth        AuthSecrets       `json:"auth,omitempty"`
 	Netease     NeteaseSecrets    `json:"netease,omitempty"`
@@ -76,6 +77,9 @@ func (s Secrets) Clone() Secrets {
 	if s.Netease.Cookie != nil {
 		v := *s.Netease.Cookie
 		cp.Netease.Cookie = &v
+	}
+	if s.KTVEnabled != nil {
+		cp.KTVEnabled = BoolPtr(*s.KTVEnabled)
 	}
 	if s.Bilibili.Enabled != nil {
 		v := *s.Bilibili.Enabled
@@ -210,6 +214,9 @@ func SaveSecrets(path string, s Secrets) error {
 
 // ApplySecrets 将独立密钥配置合并到 Config 上。
 func ApplySecrets(cfg *Config, s Secrets) {
+	if s.KTVEnabled != nil {
+		cfg.KTVEnabled = *s.KTVEnabled
+	}
 	if v := strings.TrimSpace(s.Auth.RootPassword); v != "" {
 		cfg.RootPassword = v
 	}

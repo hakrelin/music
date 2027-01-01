@@ -19,9 +19,10 @@ import (
 const mediaOrigin = "http://127.0.0.1:7880"
 
 type KTVService struct {
-	owner  atomic.Pointer[Room]
-	key    string
-	secret []byte
+	disabled atomic.Bool
+	owner    atomic.Pointer[Room]
+	key      string
+	secret   []byte
 }
 
 func NewKTVService(key, secret string) (*KTVService, error) {
@@ -58,7 +59,7 @@ func (s *KTVService) ticketLocked(c *Client, req string, k *ktvStage, singer boo
 // current room membership again at the signaling boundary on each reconnect.
 func (s *KTVService) allowed(raw string) bool {
 	r := s.owner.Load()
-	if r == nil || len(raw) > 8192 {
+	if s.disabled.Load() || r == nil || len(raw) > 8192 {
 		return false
 	}
 	claims := struct {

@@ -395,7 +395,7 @@ func (r *Room) pushNoticeLocked(content, level string) {
 func (r *Room) helloPayloadLocked(c *Client) []byte {
 	return mustJSON(helloOut{
 		ReconnectKey: c.reconnectKey,
-		KTV:          r.hub.ktv != nil,
+		KTV:          r.hub.KTVEnabled(),
 		T:            "hello",
 		Now:          r.hub.Now(),
 		Self: selfInfo{

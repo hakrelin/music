@@ -60,6 +60,7 @@ type KugouConfig struct {
 
 // Config 是完整服务端配置，JSON 字段名与 docs/architecture.md §6 一致。
 type Config struct {
+	KTVEnabled      bool              `json:"ktvEnabled"`
 	HTTPAddr        string            `json:"httpAddr"`
 	Provider        string            `json:"provider"` // auto | wy | demo
 	SecretsFile     string            `json:"secretsFile,omitempty"`
@@ -139,6 +140,7 @@ const DefaultRootPassword = "654321"
 // Default 返回内置默认配置（与 config.example.json 保持一致）。
 func Default() Config {
 	return Config{
+		KTVEnabled:    true, // 仍需服务端配置 LiveKit 凭据。
 		HTTPAddr:      ":8080",
 		Provider:      "auto",
 		NeteaseCookie: "",

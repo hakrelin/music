@@ -22,6 +22,7 @@ const loggingIn = ref(false);
 const loginErr = ref('');
 
 const cfg = ref<AdminConfigSnapshot | null>(null);
+const ktvSaving = ref(false);
 const loadingCfg = ref(false);
 
 /* ——— 网易云状态 & 扫码 ——— */
@@ -292,6 +293,22 @@ async function logout() {
     wyStatus.value = null;
     biliStatus.value = null;
     ui.ok('已退出管理后台');
+  }
+}
+
+async function toggleKtv() {
+  if (!cfg.value?.ktv?.configured || ktvSaving.value) return;
+  const enabled = !cfg.value.ktv.enabled;
+  if (!enabled && !window.confirm('关闭全站 KTV？当前演唱将结束，麦序将清空，听众会回到普通听歌。')) return;
+  ktvSaving.value = true;
+  try {
+    const result = await adminApi.saveKtv(enabled);
+    if (cfg.value) cfg.value.ktv.enabled = result.enabled;
+    ui.ok(result.enabled ? '已开启 KTV' : '已关闭 KTV');
+  } catch (e) {
+    ui.error(e instanceof Error ? e.message : '保存 KTV 设置失败');
+  } finally {
+    ktvSaving.value = false;
   }
 }
 
@@ -699,6 +716,23 @@ onBeforeUnmount(() => {
                 主配置：{{ cfg.configFiles.join(', ') }}
               </small>
             </div>
+          </div>
+          <div v-if="cfg.ktv" class="status-row ktv-setting">
+            <div class="acct-info">
+              <Icon name="mic" :size="19" />
+              <div>
+                <b>房间 KTV</b>
+                <small id="ktv-help">{{ cfg.ktv.configured
+                  ? '开启后，所有人都可以发起 KTV，房主和管理员可控麦。全站同时限一个房间，最多 9 人。'
+                  : '请先在服务器配置 LiveKit 语音服务。' }}</small>
+              </div>
+            </div>
+            <button type="button" role="switch" aria-label="房间 KTV" aria-describedby="ktv-help"
+              :aria-checked="cfg.ktv.enabled" :disabled="!cfg.ktv.configured || ktvSaving || loadingCfg"
+              class="ktv-switch" @click="toggleKtv">
+              {{ ktvSaving ? '保存中' : !cfg.ktv.configured ? '未配置' : cfg.ktv.enabled ? '已开启' : '已关闭' }}
+              <span aria-hidden="true"></span>
+            </button>
           </div>
           <p v-if="cfg.envOverrides.length" class="notice-banner">
             当前检测到环境变量覆盖：<code>{{ cfg.envOverrides.join(', ') }}</code>（环境变量优先级高于配置文件，重启后会以环境变量为准）。
@@ -1410,6 +1444,37 @@ onBeforeUnmount(() => {
 .warn-text {
   color: var(--vermilion);
 }
+.ktv-setting {
+  margin-top: 16px;
+  color: var(--green);
+}
+.ktv-setting b { color: var(--ink); }
+.ktv-switch {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--muted);
+}
+.ktv-switch span {
+  display: flex;
+  width: 40px;
+  padding: 3px;
+  border-radius: 20px;
+  background: var(--muted);
+}
+.ktv-switch span::after {
+  content: '';
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: white;
+}
+.ktv-switch[aria-checked="true"] { color: var(--green); }
+.ktv-switch[aria-checked="true"] span { background: var(--green); justify-content: flex-end; }
 .notice-banner {
   margin-top: 14px;
   padding: 10px 13px;

@@ -40,6 +40,8 @@ export default defineConfig({
       env: {
         MUSIC_HTTP_ADDR: '127.0.0.1:18086',
         MUSIC_PROVIDER: 'demo',
+        MUSIC_KTV_KEY: process.env.E2E_KTV ? 'local-e2e' : '',
+        MUSIC_KTV_SECRET: process.env.E2E_KTV ? 'x'.repeat(40) : '',
         MUSIC_ROOT_PASSWORD: 'test-room-owner',
         MUSIC_ADMIN_PASSWORD: 'test-room-admin',
         MUSIC_SECRETS_FILE: e2eSecretsFile,
