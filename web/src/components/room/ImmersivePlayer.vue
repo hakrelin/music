@@ -6,6 +6,7 @@ import { useRoomsStore } from '@/stores/rooms';
 import { activeLyricIndex, formatTime, parseLrc } from '@/utils/lyric';
 import Icon from '@/components/Icon.vue';
 import AudioSpectrum from './AudioSpectrum.vue';
+import TrackLinks from './TrackLinks.vue';
 
 defineEmits<{ close: [] }>();
 const player = usePlayerStore();
@@ -89,9 +90,9 @@ onBeforeUnmount(() => dialog.value?.close());
             </div>
           </div>
           <section class="info" aria-label="曲目信息">
-            <p class="album" :title="track?.album"><i />{{ track?.album || 'TEA & KOMPEITO' }}</p>
-            <h1 :title="track?.name">{{ track?.name || '等待点歌' }}</h1>
-            <p class="artist" :title="track?.artist">{{ track?.artist || '茶与金平糖' }}</p>
+            <p class="album" :title="track?.album"><i /><TrackLinks :track="track" field="album" fallback="TEA & KOMPEITO" /></p>
+            <h1 :title="track?.name"><TrackLinks :track="track" field="name" fallback="等待点歌" /></h1>
+            <p class="artist" :title="track?.artist"><TrackLinks :track="track" field="artist" fallback="茶与金平糖" /></p>
             <div class="meta">
               <div><small>音源</small><span>{{ source }}</span></div>
               <div><small>点歌人</small><span>{{ track?.nick || (track ? '电台' : '—') }}</span></div>

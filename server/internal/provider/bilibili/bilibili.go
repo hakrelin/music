@@ -278,6 +278,7 @@ func (p *Provider) searchByKeyword(ctx context.Context, q string, page, size int
 		BVid     string `json:"bvid"`
 		Title    string `json:"title"`
 		Author   string `json:"author"`
+		MID      int64  `json:"mid"`
 		Pic      string `json:"pic"`
 		Duration string `json:"duration"`
 		TypeName string `json:"typename"`
@@ -301,6 +302,7 @@ func (p *Provider) searchByKeyword(ctx context.Context, q string, page, size int
 			Source:   sourceName,
 			Name:     cleanBiliText(item.Title),
 			Artist:   cleanBiliText(item.Author),
+			Artists:  uploader(item.MID, item.Author),
 			Album:    album,
 			Cover:    forceHTTPS(item.Pic),
 			Duration: parseDuration(item.Duration),
@@ -321,6 +323,7 @@ type viewData struct {
 	Duration int    `json:"duration"`
 	Cid      int64  `json:"cid"`
 	Owner    struct {
+		MID  int64  `json:"mid"`
 		Name string `json:"name"`
 	} `json:"owner"`
 	Pages []struct {
@@ -408,6 +411,13 @@ func videoPartID(bvid string, page int) string {
 	return bvid
 }
 
+func uploader(mid int64, name string) []model.ArtistRef {
+	if mid <= 0 {
+		return nil
+	}
+	return []model.ArtistRef{{ID: strconv.FormatInt(mid, 10), Name: cleanBiliText(name)}}
+}
+
 func trackFromView(v viewData, pageNum int) model.Track {
 	title := cleanBiliText(v.Title)
 	dur := v.Duration
@@ -437,6 +447,7 @@ func trackFromView(v viewData, pageNum int) model.Track {
 		Source:     sourceName,
 		Name:       title,
 		Artist:     cleanBiliText(v.Owner.Name),
+		Artists:    uploader(v.Owner.MID, v.Owner.Name),
 		Album:      "哔哩哔哩",
 		Cover:      forceHTTPS(v.Pic),
 		Duration:   dur,
@@ -510,6 +521,9 @@ func (p *Provider) resolveTrack(ctx context.Context, t *model.Track, lower, forc
 	}
 	if t.Artist == "" {
 		t.Artist = meta.Artist
+	}
+	if len(t.Artists) == 0 {
+		t.Artists = meta.Artists
 	}
 	if t.Album == "" {
 		t.Album = meta.Album

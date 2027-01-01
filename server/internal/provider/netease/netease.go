@@ -568,10 +568,12 @@ func (p *Provider) LyricFull(ctx context.Context, id string) (provider.LyricResu
 // ---- 网易云响应结构 ----
 
 type wyArtist struct {
+	ID   int64  `json:"id"`
 	Name string `json:"name"`
 }
 
 type wyAlbum struct {
+	ID     int64  `json:"id"`
 	Name   string `json:"name"`
 	PicURL string `json:"picUrl"`
 }
@@ -622,9 +624,11 @@ func (s wySong) toTrack(feeByID map[int64]int) model.Track {
 		artists = s.Artists
 	}
 	names := make([]string, 0, len(artists))
+	var refs []model.ArtistRef
 	for _, a := range artists {
 		if name := strings.TrimSpace(a.Name); name != "" {
 			names = append(names, name)
+			refs = append(refs, model.ArtistRef{ID: strconv.FormatInt(a.ID, 10), Name: name})
 		}
 	}
 
@@ -632,8 +636,11 @@ func (s wySong) toTrack(feeByID map[int64]int) model.Track {
 	if album == nil {
 		album = s.Album
 	}
-	var albumName, cover string
+	var albumName, albumID, cover string
 	if album != nil {
+		if album.ID > 0 {
+			albumID = strconv.FormatInt(album.ID, 10)
+		}
 		albumName = album.Name
 		// 老接口的封面有时是 http，过一遍 forceHTTPS 免得 https 页面被混合内容拦截。
 		cover = forceHTTPS(album.PicURL)
@@ -663,6 +670,8 @@ func (s wySong) toTrack(feeByID map[int64]int) model.Track {
 		Source:   sourceName,
 		Name:     s.Name,
 		Artist:   strings.Join(names, "/"),
+		Artists:  refs,
+		AlbumID:  albumID,
 		Album:    albumName,
 		Cover:    cover,
 		Duration: int(millis / 1000),

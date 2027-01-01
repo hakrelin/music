@@ -49,16 +49,20 @@ type Client struct {
 	room *Room
 	conn *websocket.Conn
 
-	session string
-	nick    string // 入房后由 room.mu 保护
-	role    string // user | admin | root
-	remote  string
+	session       string
+	reconnectKey  string // 仅回给当前页面，不作为身份或权限凭据
+	requestedNick string
+	nickOrder     uint64
+	nick          string // 入房后由 room.mu 保护
+	role          string // user | admin | root
+	remote        string
 
 	send chan []byte
 	done chan struct{}
 
 	closeOnce        sync.Once
 	lastMediaRefresh time.Time
+	ktvLyricBusy     bool // protected by room.mu
 	joined           bool // 只在持房间锁时读写
 }
 
@@ -141,7 +145,7 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 2) 入房（密码校验 + 昵称去重）
-	if err := room.join(c, first.Pwd, c.nick); err != nil {
+	if err := room.joinWithKey(c, first.Pwd, c.nick, first.ReconnectKey); err != nil {
 		code, msg := "bad_password", "房间口令不对"
 		if errors.Is(err, errRoomGone) {
 			code, msg = "room_not_found", "房间不存在"
@@ -157,10 +161,13 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 	joinedNick := c.nick
 	state := room.statePayloadLocked()
 	snapshot := room.snapshotPayloadLocked()
-	room.mu.Unlock()
 	c.enqueue(hello)
 	c.enqueue(state)
 	c.enqueue(snapshot)
+	if room.ktv != nil {
+		c.enqueue(room.ktvPayloadLocked(c))
+	}
+	room.mu.Unlock()
 
 	_ = conn.SetReadDeadline(time.Time{})
 	go c.writePump()

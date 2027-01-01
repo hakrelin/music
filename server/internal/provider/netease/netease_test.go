@@ -252,8 +252,8 @@ func TestSearchMapsCloudSearch(t *testing.T) {
 		case strings.HasSuffix(r.URL.Path, "/cloudsearch/get/web"):
 			cloudCalls.Add(1)
 			_, _ = w.Write([]byte(`{"code":200,"result":{"songCount":42,"songs":[
-				{"id":737955,"name":"曲一","ar":[{"name":"歌手A"},{"name":"歌手B"}],
-				 "al":{"name":"专辑","picUrl":"https://p1.music.126.net/c.jpg"},"dt":326293,"fee":8,
+				{"id":737955,"name":"曲一","ar":[{"id":11,"name":"歌手A"},{"id":22,"name":"歌手B"}],
+				 "al":{"id":33,"name":"专辑","picUrl":"https://p1.music.126.net/c.jpg"},"dt":326293,"fee":8,
 				 "privilege":{"id":737955,"fee":8}}
 			]}}`))
 		case strings.HasSuffix(r.URL.Path, "/search/get"):
@@ -275,6 +275,9 @@ func TestSearchMapsCloudSearch(t *testing.T) {
 	tr := tracks[0]
 	if tr.ID != "737955" || tr.Name != "曲一" || tr.Source != "wy" {
 		t.Fatalf("基础字段映射错误: %+v", tr)
+	}
+	if len(tr.Artists) != 2 || tr.Artists[0].ID != "11" || tr.Artists[1].ID != "22" || tr.AlbumID != "33" {
+		t.Fatal("歌手及专辑主页 ID 丢失")
 	}
 	if tr.Artist != "歌手A/歌手B" {
 		t.Fatalf("多歌手应使用 / 连接，实际 %q", tr.Artist)

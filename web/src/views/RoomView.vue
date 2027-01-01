@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import SiteHeader from '@/components/SiteHeader.vue';
 import AppDialog from '@/components/AppDialog.vue';
@@ -19,6 +19,14 @@ const room = useRoomStore();
 const player = usePlayerStore();
 const rooms = useRoomsStore();
 const ui = useUiStore();
+const KtvStage = defineAsyncComponent(() => import('@/components/room/KtvStage.vue'));
+const joiningKtv = ref(false);
+async function enterKtv() {
+  joiningKtv.value = true;
+  try { await room.ktvAction('enter'); }
+  catch (e) { ui.warn(e instanceof Error ? e.message : 'KTV 暂不可用'); }
+  finally { joiningKtv.value = false; }
+}
 const settingsOpen = ref(false);
 const searchOpen = ref(false);
 const mobileTab = ref('play');
@@ -32,6 +40,7 @@ function connect() {
   );
 }
 function key(e: KeyboardEvent) {
+  if (room.ktv.joined) return;
   const el = e.target as HTMLElement | null;
   if (el?.closest('input,textarea,select,button,a,[contenteditable],dialog')) return;
   if (e.code === 'Space') {
@@ -75,8 +84,13 @@ watch(
   },
 );
 watch(
-  [() => room.current?.id, () => room.current?.url, () => room.startedAt, () => room.clockOffset],
+  [() => room.current?.id, () => room.current?.url, () => room.startedAt, () => room.clockOffset, () => room.ktv.joined],
   () => {
+    if (room.ktv.joined) {
+      player.load(null, 0, 0, false);
+      player.prepareNext(null);
+      return;
+    }
     if (room.current)
       player.load(room.current, room.startedAt || Date.now(), room.clockOffset, true);
     else player.load(null, 0, 0);
@@ -114,7 +128,13 @@ watch(
           </div>
         </div>
         <div class="room-actions">
-          <div class="desktop-panels" aria-label="显示面板">
+          <button v-if="room.ktvEnabled && !room.ktv.joined" class="ktv-entry" :class="{ on: room.ktv.active }"
+            :disabled="joiningKtv || !room.connected" @click="enterKtv">
+            <span v-if="room.ktv.active"></span>KTV
+          </button>
+          <button v-if="room.ktv.active && !room.ktv.joined && room.isAdmin && (room.ktv.count || 0) >= 9"
+            class="btn btn-sm" @click="room.ktvAction('close')">结束 KTV</button>
+          <div v-if="!room.ktv.joined" class="desktop-panels" aria-label="显示面板">
             <button
               :aria-pressed="ui.queueVisible"
               aria-controls="room-queue"
@@ -138,6 +158,8 @@ watch(
           </button>
         </div>
       </div>
+      <KtvStage v-if="room.ktv.joined" />
+      <template v-else>
       <div v-if="player.blocked" class="play-notice">
         <span><Icon name="volume" :size="15" />浏览器需要你点击一次，才能开始播放。</span
         ><button @click="player.play()">开始收听 <Icon name="play" :size="12" /></button>
@@ -179,8 +201,9 @@ watch(
           <ChatPanel />
         </aside>
       </div>
+      </template>
     </main>
-    <PlayerBar /><AppDialog :open="searchOpen" title="点一首歌" wide @close="searchOpen = false"
+    <PlayerBar v-if="!room.ktv.joined" /><AppDialog :open="searchOpen" title="点一首歌" wide @close="searchOpen = false"
       ><SearchPanel /></AppDialog
     ><SettingsDialog :open="settingsOpen" @close="settingsOpen = false" />
     <div v-if="!room.joined" class="room-gate">
@@ -325,6 +348,12 @@ watch(
   gap: 8px;
   flex: none;
 }
+.ktv-entry {
+  display: inline-flex; gap: 6px; align-items: center; border-radius: 10px;
+  padding: 8px 12px; font: 700 13px var(--sans); color: var(--green-2); background: var(--sage);
+}
+.ktv-entry.on { color: white; background: var(--green); }
+.ktv-entry span { width: 7px; height: 7px; background: #fbe4a4; border-radius: 50%; }
 .desktop-panels > button:not(.btn) {
   display: flex;
   align-items: center;

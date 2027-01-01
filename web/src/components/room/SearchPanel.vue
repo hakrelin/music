@@ -82,6 +82,8 @@ async function pick(track: Track) {
       source: track.source,
       name: track.name,
       artist: track.artist,
+      artists: track.artists,
+      albumId: track.albumId,
       album: track.album,
       cover: track.cover,
       duration: track.duration,

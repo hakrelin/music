@@ -30,7 +30,9 @@ type Room struct {
 	needPwd  bool
 	password string
 
-	clients map[*Client]struct{}
+	clients   map[*Client]struct{}
+	nickOrder uint64
+	ktv       *ktvStage
 
 	prepareFor        string
 	nextID            string
@@ -133,6 +135,10 @@ func (r *Room) summary() (model.RoomSummary, bool) {
 // join 把连接加入房间；密码不对时返回错误码对应的哨兵错误。
 // nick 会做房间内去重（同一房间不允许重名）。
 func (r *Room) join(c *Client, pwd, nick string) error {
+	return r.joinWithKey(c, pwd, nick, "")
+}
+
+func (r *Room) joinWithKey(c *Client, pwd, nick, key string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.closed {
@@ -144,12 +150,69 @@ func (r *Room) join(c *Client, pwd, nick string) error {
 	if _, ok := r.clients[c]; ok {
 		return nil
 	}
-	c.nick = r.uniqueNickLocked(nick, c)
+	// 同一个页面断网重连时，旧连接可能仍在等心跳超时。只替换持有
+	// 一次性随机标识的连接，不按 IP 或昵称踢人，也不继承房间权限。
+	var previous *Client
+	if key != "" {
+		for old := range r.clients {
+			if old.reconnectKey == key {
+				r.detachLocked(old)
+				previous = old
+				if old.conn != nil {
+					go old.close()
+				}
+				break
+			}
+		}
+	}
+	c.reconnectKey = crand.Text()
+	if previous != nil && previous.requestedNick == nick {
+		c.nick, c.requestedNick, c.nickOrder = previous.nick, nick, previous.nickOrder
+	} else {
+		r.assignNickLocked(c, nick)
+	}
 	c.role = "user"
 	r.clients[c] = struct{}{}
+	if previous != nil && previous.nick != c.nick && r.restoreNickLocked(previous.nick) {
+		r.broadcastKTVLocked()
+	}
 	r.emptySince = time.Time{}
 	c.joined = true
 	return nil
+}
+
+func (r *Room) assignNickLocked(c *Client, name string) {
+	if name == "" {
+		name = "游客"
+	}
+	r.nickOrder++
+	c.nickOrder = r.nickOrder
+	c.requestedNick = name
+	c.nick = r.uniqueNickLocked(name, c)
+}
+
+// 只回收自动追加的后缀。用户自己取的「小茶#2」也可以是一个完整昵称。
+// 若昵称释放后连带释放另一个名字，按申请先后依次归还。
+func (r *Room) restoreNickLocked(free string) bool {
+	changed := false
+	for free != "" {
+		var next *Client
+		for c := range r.clients {
+			if c.nick == free {
+				return changed
+			}
+			if c.requestedNick == free && (next == nil || c.nickOrder < next.nickOrder) {
+				next = c
+			}
+		}
+		if next == nil {
+			break
+		}
+		next.nick, free = free, next.nick
+		next.sendJSON(map[string]string{"t": "nick.restored", "nick": next.nick})
+		changed = true
+	}
+	return changed
 }
 
 // uniqueNickLocked 生成房间内唯一的昵称：重名时追加 #2、#3……（总长 ≤16 字）。
@@ -189,10 +252,9 @@ func (r *Room) leave(c *Client) {
 		r.mu.Unlock()
 		return
 	}
-	delete(r.clients, c)
-	delete(r.votes, c.session)
-	for _, votes := range r.removeVotes {
-		delete(votes, c.session)
+	r.detachLocked(c)
+	if r.restoreNickLocked(c.nick) {
+		r.broadcastKTVLocked()
 	}
 	r.broadcastQueueLocked()
 	online := len(r.clients)
@@ -203,6 +265,16 @@ func (r *Room) leave(c *Client) {
 
 	if online > 0 {
 		r.broadcastPresence()
+	}
+}
+
+func (r *Room) detachLocked(c *Client) {
+	delete(r.clients, c)
+	c.joined = false
+	r.leaveKTVLocked(c)
+	delete(r.votes, c.session)
+	for _, votes := range r.removeVotes {
+		delete(votes, c.session)
 	}
 }
 
@@ -322,8 +394,10 @@ func (r *Room) pushNoticeLocked(content, level string) {
 
 func (r *Room) helloPayloadLocked(c *Client) []byte {
 	return mustJSON(helloOut{
-		T:   "hello",
-		Now: r.hub.Now(),
+		ReconnectKey: c.reconnectKey,
+		KTV:          r.hub.ktv != nil,
+		T:            "hello",
+		Now:          r.hub.Now(),
 		Self: selfInfo{
 			Session: c.session,
 			Nick:    c.nick,
@@ -491,6 +565,7 @@ func (r *Room) doAdvance(reason string) {
 		ready := r.prepared != nil && r.prepared.QueueID == cand.QueueID && time.Now().Before(r.prepareExpiry)
 		if ready {
 			cand.URL = r.prepared.URL
+			fillTrackRefs(&cand, *r.prepared)
 			if cand.Cover == "" {
 				cand.Cover = r.prepared.Cover
 			}
@@ -709,6 +784,7 @@ func (r *Room) pick(c *Client, t model.Track) (string, string) {
 				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 				if meta, derr := dp.TrackDetail(ctx, t.ID); derr == nil && meta.Duration > 0 {
 					t.Duration = meta.Duration
+					fillTrackRefs(&t, meta)
 					if meta.Fee != 0 {
 						t.Fee = meta.Fee
 					}
@@ -1046,6 +1122,14 @@ func (r *Room) setBlacklist(session string, black bool) (string, string) {
 	}
 	if black {
 		r.blacklist[session] = true
+		if r.ktv != nil {
+			for c := range r.ktv.members {
+				if c.session == session {
+					r.leaveKTVLocked(c)
+					break
+				}
+			}
+		}
 	} else {
 		delete(r.blacklist, session)
 	}

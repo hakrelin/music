@@ -14,6 +14,7 @@ import type {
   RoomMode,
   SearchResult,
   SelfInfo,
+  KtvState,
   ServerMsg,
   Track,
 } from '@/types';
@@ -66,6 +67,8 @@ export const useRoomStore = defineStore('room', {
     } | null,
     self: null as SelfInfo | null,
     online: 0,
+    ktvEnabled: false,
+    ktv: { active: false } as KtvState,
     members: [] as Member[],
     queue: [] as Track[],
     startedAt: 0,
@@ -133,7 +136,10 @@ export const useRoomStore = defineStore('room', {
           if (this.socket === socket) this.sendHello();
         },
         onStatus: (connected) => {
-          if (this.socket === socket) this.connected = connected;
+          if (this.socket === socket) {
+            this.connected = connected;
+            if (!connected) this.ktv = { active: false };
+          }
         },
         onEvent: (msg) => {
           if (this.socket === socket) this.handleEvent(msg);
@@ -163,6 +169,8 @@ export const useRoomStore = defineStore('room', {
       this.socket?.send({ t: 'hello', nick: this.nick, pwd: this.pwd });
     },
     leave() {
+      this.ktvEnabled = false;
+      this.ktv = { active: false };
       usePlayerStore().endSession();
       usePlayerStore().prepareNext(null);
       usePlayerStore().setRefreshHandler(null);
@@ -182,10 +190,30 @@ export const useRoomStore = defineStore('room', {
       this.mode = defaultMode();
       this.votes = 0;
     },
+    async ktvAction(action: string, fields: Record<string, unknown> = {}) {
+      if (!this.socket || !this.connected) throw new Error('房间连接已断开');
+      return this.socket.request({ ...fields, t: 'ktv.' + action });
+    },
     handleEvent(msg: ServerMsg) {
       const ui = useUiStore();
       switch (msg.t) {
+        case 'nick.restored':
+          if (this.self && typeof msg.nick === 'string') this.self.nick = msg.nick;
+          break;
+        case 'ktv.state':
+          this.ktv = msg as unknown as KtvState;
+          break;
+        case 'ktv.time':
+          if (this.ktv.joined && this.ktv.stream === msg.stream) {
+            this.ktv.position = Number(msg.position);
+            this.ktv.lyricShift = Number(msg.lyricShift || 0);
+            this.ktv.at = Number(msg.at);
+            this.ktv.paused = Boolean(msg.paused);
+          }
+          break;
         case 'hello': {
+          this.ktvEnabled = !!msg.ktv;
+          this.ktv = { active: false };
           this.self = msg.self as SelfInfo;
           this.room = msg.room as typeof this.room;
           this.clockOffset = Number(msg.now || Date.now()) - Date.now();
@@ -246,7 +274,7 @@ export const useRoomStore = defineStore('room', {
           break;
         }
         case 'prepare': {
-          usePlayerStore().prepareNext((msg.track as Track) || null);
+          if (!this.ktv.joined) usePlayerStore().prepareNext((msg.track as Track) || null);
           break;
         }
         case 'lyric': {
@@ -337,7 +365,7 @@ export const useRoomStore = defineStore('room', {
     async pick(
       track: Pick<
         Track,
-        'id' | 'source' | 'name' | 'artist' | 'album' | 'cover' | 'duration' | 'fee'
+        'id' | 'source' | 'name' | 'artist' | 'artists' | 'album' | 'albumId' | 'cover' | 'duration' | 'fee'
       >,
     ) {
       if (this.mock) {

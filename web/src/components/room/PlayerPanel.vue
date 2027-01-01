@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue';
 import Icon from '@/components/Icon.vue';
 import LyricScroller from './LyricScroller.vue';
 import ImmersivePlayer from './ImmersivePlayer.vue';
+import TrackLinks from './TrackLinks.vue';
 import { useRoomStore } from '@/stores/room';
 import { usePlayerStore } from '@/stores/player';
 import { useUiStore } from '@/stores/ui';
@@ -53,10 +54,10 @@ watch(
       </div>
     </div>
     <div class="song-info">
-      <h1 :title="track?.name">{{ track?.name || '第一首歌，听你的' }}</h1>
-      <p :title="track?.artist">{{ track?.artist || '点一首喜欢的歌，和大家一起听。' }}</p>
+      <h1 :title="track?.name"><TrackLinks :track="track" field="name" fallback="第一首歌，听你的" /></h1>
+      <p :title="track?.artist"><TrackLinks :track="track" field="artist" fallback="点一首喜欢的歌，和大家一起听。" /></p>
       <div class="song-details">
-        <small v-if="track?.album" :title="track.album">{{ track.album }}</small>
+        <small v-if="track?.album" :title="track.album"><TrackLinks :track="track" field="album" /></small>
         <small v-if="track?.nick" :title="`${track.nick} 点的歌`">{{ track.nick }} 点的歌</small>
       </div>
     </div>

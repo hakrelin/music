@@ -103,6 +103,7 @@ type favoriteList struct {
 		Duration int    `json:"duration"`
 		Pages    int    `json:"page"`
 		Upper    struct {
+			MID  int64  `json:"mid"`
 			Name string `json:"name"`
 		} `json:"upper"`
 	} `json:"medias"`
@@ -208,6 +209,7 @@ func (p *Provider) PlaylistPage(ctx context.Context, raw string, page int) (mode
 		seen[id] = true
 		track := model.Track{
 			ID: id, Source: sourceName, Name: title, Artist: cleanBiliText(item.Upper.Name),
+			Artists: uploader(item.Upper.MID, item.Upper.Name), AlbumID: pl.ID,
 			Album: pl.Name, Cover: forceHTTPS(item.Cover), Duration: item.Duration,
 		}
 		// 多 P 视频的收藏夹条目时长为所有分 P 之和，由点歌时的详情补齐第一 P 的时长。

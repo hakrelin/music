@@ -26,7 +26,7 @@ async function load() {
   try {
     const result = await room.getPlaylist('parts:' + video.id, 'bili');
     if (token !== request) return;
-    if (!result.tracks.length) throw new Error('没有找到分 P，请刷新收藏夹后重试。');
+    if (!result.tracks.length) throw new Error('没有找到分 P，请稍后重试。');
     cachedID = video.id;
     parts.value = result.tracks.map(({ id, partNumber, partTitle, duration }) => {
       const suffix = partTitle && partTitle !== video.name ? ' ' + partTitle : '';
@@ -59,7 +59,7 @@ const visible = computed(() => {
         <button type="button" class="btn btn-sm" @click="load">重新加载</button>
       </div>
       <template v-else>
-        <p>共 {{ parts.length }} P，选好后回到收藏夹点歌。</p>
+        <p>共 {{ parts.length }} P，请选择要使用的分 P。</p>
         <input v-if="parts.length > 8" v-model="filter" type="search" class="input"
           aria-label="查找分 P" placeholder="输入分 P 编号或标题" />
         <ul aria-label="视频分 P">

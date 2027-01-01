@@ -86,11 +86,11 @@ type Provider struct {
 	// covers 缓存 album_id → 真实封面地址（占位图拼法已废弃）。
 	coverMu sync.RWMutex
 	covers  map[string]string
-	quality  string
-	token    string
-	userID   string
-	mid      string
-	profile  Profile // 与登录会话一起由 hqMu 保护
+	quality string
+	token   string
+	userID  string
+	mid     string
+	profile Profile // 与登录会话一起由 hqMu 保护
 }
 
 // New 构造酷狗音源。
@@ -126,16 +126,32 @@ type searchResp struct {
 }
 
 type songItem struct {
-	SongName   string      `json:"songname"`
-	SingerName string      `json:"singername"`
-	AlbumName  string      `json:"album_name"`
-	AlbumID    flexID      `json:"album_id"`
-	Duration   json.Number `json:"duration"` // 秒
-	Hash       string      `json:"hash"`
-	Hash320    string      `json:"320hash"`
-	Privilege  int         `json:"privilege"`
-	PayType    int         `json:"pay_type"`
-	Price      json.Number `json:"price"`
+	Singers    []singerInfo `json:"singers"`
+	SongName   string       `json:"songname"`
+	SingerName string       `json:"singername"`
+	AlbumName  string       `json:"album_name"`
+	AlbumID    flexID       `json:"album_id"`
+	Duration   json.Number  `json:"duration"` // 秒
+	Hash       string       `json:"hash"`
+	Hash320    string       `json:"320hash"`
+	Privilege  int          `json:"privilege"`
+	PayType    int          `json:"pay_type"`
+	Price      json.Number  `json:"price"`
+}
+
+type singerInfo struct {
+	ID   flexID `json:"id"`
+	Name string `json:"name"`
+}
+
+func singerRefs(singers []singerInfo) []model.ArtistRef {
+	var refs []model.ArtistRef
+	for _, s := range singers {
+		if name := strings.TrimSpace(s.Name); name != "" {
+			refs = append(refs, model.ArtistRef{ID: string(s.ID), Name: name})
+		}
+	}
+	return refs
 }
 
 // flexID 兼容 album_id 既可能是数字也可能是字符串。
@@ -194,6 +210,8 @@ func (p *Provider) Search(ctx context.Context, q string, page, size int) ([]mode
 			Source:   sourceName,
 			Name:     strings.TrimSpace(s.SongName),
 			Artist:   strings.TrimSpace(s.SingerName),
+			Artists:  singerRefs(s.Singers),
+			AlbumID:  string(s.AlbumID),
 			Album:    strings.TrimSpace(s.AlbumName),
 			Duration: seconds(s.Duration.String()),
 			Cover:    "", // mobilecdn 不返回封面；album_id 拼出来是通用占位图，别用
@@ -212,18 +230,19 @@ func (p *Provider) searchV2(ctx context.Context, q string, page, size int) ([]mo
 		Data   struct {
 			Total int `json:"total"`
 			Lists []struct {
-				SongName   string      `json:"SongName"`
-				SingerName string      `json:"SingerName"`
-				AlbumName  string      `json:"AlbumName"`
-				AlbumID    flexID      `json:"AlbumID"`
-				FileHash   string      `json:"FileHash"`
-				HQFileHash string      `json:"HQFileHash"`
-				SQFileHash string      `json:"SQFileHash"`
-				Duration   json.Number `json:"Duration"`
-				Image      string      `json:"Image"`
-				PayType    int         `json:"PayType"`
-				Privilege  int         `json:"Privilege"`
-				Price      json.Number `json:"Price"`
+				SongName   string       `json:"SongName"`
+				SingerName string       `json:"SingerName"`
+				Singers    []singerInfo `json:"Singers"`
+				AlbumName  string       `json:"AlbumName"`
+				AlbumID    flexID       `json:"AlbumID"`
+				FileHash   string       `json:"FileHash"`
+				HQFileHash string       `json:"HQFileHash"`
+				SQFileHash string       `json:"SQFileHash"`
+				Duration   json.Number  `json:"Duration"`
+				Image      string       `json:"Image"`
+				PayType    int          `json:"PayType"`
+				Privilege  int          `json:"Privilege"`
+				Price      json.Number  `json:"Price"`
 			} `json:"lists"`
 		} `json:"data"`
 	}
@@ -244,6 +263,8 @@ func (p *Provider) searchV2(ctx context.Context, q string, page, size int) ([]mo
 			Source:   sourceName,
 			Name:     strings.TrimSpace(it.SongName),
 			Artist:   strings.TrimSpace(it.SingerName),
+			Artists:  singerRefs(it.Singers),
+			AlbumID:  string(it.AlbumID),
 			Album:    strings.TrimSpace(it.AlbumName),
 			Duration: seconds(it.Duration.String()),
 			Cover:    p.coverFromTemplate(it.Image),
@@ -404,6 +425,9 @@ func (p *Provider) applyPlayInfo(t *model.Track, info playInfo, cover string) {
 	if t.Album == "" {
 		t.Album = strings.TrimSpace(info.AlbumName)
 	}
+	if t.AlbumID == "" {
+		t.AlbumID = string(info.AlbumID)
+	}
 	if t.Cover == "" || isOldCoverShape(t.Cover) {
 		// 老版本把封面拼成 stdmusic/480/{album_id}.jpg，那是酷狗的通用唱片占位图；
 		// playInfo 里若有 album_img / img（新版是按日期分目录的真实封面）就替换掉。
@@ -457,6 +481,7 @@ func (p *Provider) TrackDetail(ctx context.Context, id string) (model.Track, err
 		Source:   sourceName,
 		Name:     strings.TrimSpace(info.SongName),
 		Artist:   strings.TrimSpace(info.SingerName),
+		AlbumID:  string(info.AlbumID),
 		Album:    strings.TrimSpace(info.AlbumName),
 		Duration: seconds(info.TimeLength.String()),
 		Cover:    firstNonEmpty(strings.TrimSpace(info.AlbumImg), strings.TrimSpace(info.Img)),

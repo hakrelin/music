@@ -45,15 +45,13 @@ type collectionSong struct {
 	FeeType    int             `json:"feetype"`
 	PayType    int             `json:"pay_type"`
 	AlbumInfo  json.RawMessage `json:"albuminfo"`
-	SingerInfo []struct {
-		Name string `json:"name"`
-	} `json:"singerinfo"`
+	SingerInfo []singerInfo    `json:"singerinfo"`
 }
 
 type collectionResp struct {
 	Status int `json:"status"`
 	Data   struct {
-		Count    int              `json:"count"`
+		Count    int `json:"count"`
 		ListInfo struct {
 			Name         string `json:"name"`
 			GlobalID     string `json:"global_collection_id"`
@@ -100,6 +98,8 @@ func (p *Provider) playlistCollection(ctx context.Context, gid string) (model.Pl
 				Source:   sourceName,
 				Name:     cleanSongName(s.Name, artist),
 				Artist:   artist,
+				Artists:  singerRefs(s.SingerInfo),
+				AlbumID:  string(s.AlbumID),
 				Album:    collectionAlbum(s),
 				Duration: msToSeconds(s.TimeLen.String()),
 				Cover:    p.coverFromTemplate(s.Cover),

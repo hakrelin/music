@@ -30,8 +30,8 @@ import (
 	"github.com/hakrelin/music/server/internal/provider/demo"
 	"github.com/hakrelin/music/server/internal/provider/kugou"
 	"github.com/hakrelin/music/server/internal/provider/netease"
-	"github.com/hakrelin/music/server/internal/storage"
 	"github.com/hakrelin/music/server/internal/stickers"
+	"github.com/hakrelin/music/server/internal/storage"
 )
 
 // version 可通过构建参数覆盖：-ldflags "-X main.version=1.2.3"。
@@ -152,7 +152,12 @@ func run() error {
 		onPlayed = func(t model.Track) { cacheHolder.Ensure(t.Source, t.ID, cacheResolve) }
 		fallbackURL = cacheHolder.Lookup
 	}
+	ktv, err := hub.NewKTVService(os.Getenv("MUSIC_KTV_KEY"), os.Getenv("MUSIC_KTV_SECRET"))
+	if err != nil {
+		return err
+	}
 	h := hub.New(hub.Options{
+		KTV:             ktv,
 		Version:         version,
 		Registry:        reg,
 		PrimaryProvider: primary,
@@ -189,7 +194,7 @@ func run() error {
 	})
 	srv := &http.Server{
 		Addr:    cfg.HTTPAddr,
-		Handler: api.Handler(),
+		Handler: ktv.Handler(api.Handler()),
 		// 只给普通 HTTP 请求设超时；WebSocket 是 hijack 的，不受这些限制。
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,

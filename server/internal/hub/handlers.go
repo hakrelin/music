@@ -13,6 +13,10 @@ import (
 // handle 分发客户端消息（docs §4.1）。未知类型回 error 而不是断开，
 // 方便前端灰度上线新消息类型时老服务端还能正常用。
 func (c *Client) handle(m *inMsg) {
+	if strings.HasPrefix(m.T, "ktv.") {
+		c.handleKTV(m)
+		return
+	}
 	switch m.T {
 	case "ping":
 		c.sendJSON(pongOut{T: "pong", Now: c.hub.Now()})
@@ -32,6 +36,8 @@ func (c *Client) handle(m *inMsg) {
 			Source:   m.Source,
 			Name:     m.Name,
 			Artist:   m.Artist,
+			Artists:  m.Artists,
+			AlbumID:  m.AlbumID,
 			Album:    m.Album,
 			Cover:    m.Cover,
 			Duration: m.Duration,
@@ -160,11 +166,13 @@ func (c *Client) handleNick(m *inMsg) {
 		c.sendErrorCode("room_not_found", "已离开房间", m.Req)
 		return
 	}
-	actual := r.uniqueNickLocked(nick, c)
-	changed := actual != c.nick
-	c.nick = actual
+	before := c.nick
+	r.assignNickLocked(c, nick)
+	actual := c.nick
 	c.sendJSON(map[string]string{"t": "nick.set", "req": m.Req, "nick": actual})
-	if changed {
+	if before != actual {
+		r.restoreNickLocked(before)
+		r.broadcastKTVLocked()
 		r.broadcastLocked(r.presencePayloadLocked())
 	}
 }

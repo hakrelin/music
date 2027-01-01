@@ -16,7 +16,7 @@ const panel = ref<'nick' | 'guide' | null>(null);
 const saving = ref(false);
 const nick = ref('');
 function openPanel(view: 'nick' | 'guide') {
-  if (!panel.value) nick.value = displayNick.value;
+  if (!panel.value) nick.value = room.nick;
   panel.value = view;
 }
 function closePanel() {
@@ -78,7 +78,7 @@ async function save() {
       v-model="nick"
       :in-room="compact"
       :saving="saving"
-      :changed="nick.trim() !== displayNick"
+      :changed="nick.trim() !== room.nick"
       @save="save"
       @skip="closePanel"
     />

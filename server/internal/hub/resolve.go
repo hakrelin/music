@@ -235,6 +235,7 @@ func (h *Hub) resolveMedia(ctx context.Context, t *model.Track, failedURL string
 		return flight.err
 	}
 	t.URL = flight.entry.url
+	fillTrackRefs(t, flight.detail)
 	if t.Name == "" {
 		t.Name = flight.detail.Name
 	}
@@ -251,6 +252,15 @@ func (h *Hub) resolveMedia(ctx context.Context, t *model.Track, failedURL string
 		t.Cover = flight.entry.cover
 	}
 	return nil
+}
+
+func fillTrackRefs(t *model.Track, detail model.Track) {
+	if len(t.Artists) == 0 && (t.Artist == "" || t.Artist == detail.Artist) {
+		t.Artists = detail.Artists
+	}
+	if t.AlbumID == "" && (t.Album == "" || t.Album == detail.Album) {
+		t.AlbumID = detail.AlbumID
+	}
 }
 
 // fillLyric 给「当前播放」的曲目补 LRC 歌词。

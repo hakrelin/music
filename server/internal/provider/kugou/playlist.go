@@ -167,6 +167,7 @@ func (p *Provider) Playlist(ctx context.Context, id string) (model.Playlist, []m
 				Source:   sourceName,
 				Name:     name,
 				Artist:   artist,
+				AlbumID:  string(it.AlbumID),
 				Album:    strings.TrimSpace(it.AlbumName),
 				Duration: seconds(it.Duration.String()),
 			})

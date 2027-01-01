@@ -52,6 +52,7 @@ type Preset struct {
 
 // Options 是构造 Hub 所需的全部依赖与策略。
 type Options struct {
+	KTV             *KTVService
 	Version         string
 	Registry        *provider.Registry
 	PrimaryProvider string
@@ -80,6 +81,7 @@ type Options struct {
 
 // Hub 管理所有房间。
 type Hub struct {
+	ktv   *KTVService
 	mu    sync.RWMutex
 	rooms map[string]*Room
 
@@ -130,6 +132,7 @@ func New(opts Options) *Hub {
 		opts.IdleTimeout = 0
 	}
 	h := &Hub{
+		ktv:           opts.KTV,
 		rooms:         make(map[string]*Room),
 		reg:           opts.Registry,
 		primary:       opts.PrimaryProvider,
@@ -146,7 +149,7 @@ func New(opts Options) *Hub {
 		onPlayed:      opts.OnTrackPlayed,
 		fallbackURL:   opts.FallbackURL,
 		stickerURL:    opts.StickerURL,
-	stickerDelete: opts.StickerDelete,
+		stickerDelete: opts.StickerDelete,
 	}
 	h.presets = buildPresets(h.radioRooms, h.primary)
 	return h
@@ -347,6 +350,7 @@ func (h *Hub) tick() {
 			r.mu.Unlock()
 			continue
 		}
+		r.expireKTVLocked(now)
 		r.prepareNextLocked()
 		needStart := len(r.queue) > 0 && r.startedAt == 0 && !r.busy
 		due := false

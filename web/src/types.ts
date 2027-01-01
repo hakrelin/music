@@ -8,6 +8,8 @@ export interface Track {
   source: string;
   name: string;
   artist: string;
+  artists?: { id: string; name: string }[];
+  albumId?: string;
   album: string;
   cover: string;
   duration: number;
@@ -101,6 +103,23 @@ export interface RoomMode {
 export interface ServerMsg {
   t: string;
   [key: string]: unknown;
+}
+
+export interface KtvState {
+  active: boolean;
+  joined?: boolean;
+  count?: number;
+  line?: { id: string; nick: string }[];
+  deadline?: number;
+  live?: boolean;
+  stream?: string;
+  title?: string;
+  lyrics?: string;
+  lyricShift?: number;
+  duration?: number;
+  position?: number;
+  at?: number;
+  paused?: boolean;
 }
 
 /** 前端内部：搜索/歌单面板的一次请求结果。 */

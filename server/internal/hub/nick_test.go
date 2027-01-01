@@ -16,6 +16,48 @@ func joinNickTest(t *testing.T, r *Room, name string) *Client {
 	return c
 }
 
+func TestRecoverRequestedNick(t *testing.T) {
+	r, _ := playbackRoom(t)
+	a := joinNickTest(t, r, "renaissance")
+	b := joinNickTest(t, r, "renaissance")
+	c := joinNickTest(t, r, "renaissance")
+	d := joinNickTest(t, r, "user#2")
+	if b.nick != "renaissance#2" || c.nick != "renaissance#3" {
+		t.Fatal("real duplicates must remain distinct")
+	}
+	r.leave(a)
+	if b.nick != "renaissance" || c.nick != "renaissance#3" || d.nick != "user#2" {
+		t.Fatal("oldest claimant should recover their own name")
+	}
+	var event map[string]string
+	if json.Unmarshal(<-b.send, &event) != nil || event["t"] != "nick.restored" || event["nick"] != b.nick {
+		t.Fatal("client was not notified")
+	}
+	b.handleNick(&inMsg{Nick: "other"})
+	if c.nick != "renaissance" {
+		t.Fatal("rename must release old name")
+	}
+}
+
+func TestReconnectReplacesOnlySamePage(t *testing.T) {
+	r, _ := playbackRoom(t)
+	a := joinNickTest(t, r, "renaissance")
+	a.role = "root"
+	b := joinNickTest(t, r, "renaissance")
+	c := &Client{room: r, hub: r.hub, send: make(chan []byte, 32)}
+	if err := r.joinWithKey(c, "", "renaissance", a.reconnectKey); err != nil {
+		t.Fatal(err)
+	}
+	r.leave(a)
+	if a.joined || len(r.clients) != 2 || b.nick != "renaissance#2" || c.nick != "renaissance" || c.role != "user" || c.reconnectKey == a.reconnectKey {
+		t.Fatal("wrong replacement")
+	}
+	d := &Client{room: r, hub: r.hub, send: make(chan []byte, 32)}
+	if err := r.joinWithKey(d, "", "renaissance", a.reconnectKey); err != nil || d.nick != "renaissance#3" {
+		t.Fatal("key reused")
+	}
+}
+
 func TestNickSetKeepsPlaybackAndSession(t *testing.T) {
 	r, _ := playbackRoom(t)
 	c := joinNickTest(t, r, "旧名")

@@ -29,6 +29,8 @@ export class RoomSocket {
   };
   private attempt = 0;
   private closedByUser = false;
+  // 仅保留在这个 RoomSocket 内，两个同名标签页不共享。
+  private reconnectKey = '';
   /** 估算的服务器时钟偏移：serverNow - Date.now() */
   offset = 0;
 
@@ -121,6 +123,7 @@ export class RoomSocket {
       return;
     }
     window.clearTimeout(this.probeTimer);
+    if (msg.t === 'hello') this.reconnectKey = String(msg.reconnectKey || '');
     if (msg.t === 'pong' && typeof msg.now === 'number') {
       this.offset = msg.now - Date.now();
       return;
@@ -149,6 +152,7 @@ export class RoomSocket {
   }
 
   send(msg: Record<string, unknown>): void {
+    if (msg.t === 'hello' && this.reconnectKey) msg = { ...msg, reconnectKey: this.reconnectKey };
     if (this.ws?.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify(msg));
     }

@@ -70,7 +70,7 @@ func TestFavoritePage(t *testing.T) {
 		switch q.Get("pn") {
 		case "1":
 			fmt.Fprint(w, `{"code":0,"data":{"info":{"id":12345,"title":"听歌 &amp; 收藏","media_count":21,"upper":{"name":"晚茶"}},"medias":[
-    {"type":2,"bvid":"BV1xx411c7mD","title":"<b>春</b>","cover":"//i0.hdslb.com/a.jpg","duration":90,"upper":{"name":"甲"}},
+    {"type":2,"bvid":"BV1xx411c7mD","title":"<b>春</b>","cover":"//i0.hdslb.com/a.jpg","duration":90,"upper":{"mid":345,"name":"甲"}},
     {"type":2,"bv_id":"BV1xx411c7mE","title":"夏","page":5,"duration":1234},
     {"type":2,"bvid":"BV1xx411c7mD","title":"重复"},
     {"type":2,"bvid":"BV1xx411c7mF","title":"已失效视频","attr":9},
@@ -89,6 +89,9 @@ func TestFavoritePage(t *testing.T) {
 	pl, tracks, err := p.Playlist(ctx, "ml12345")
 	if err != nil || pl.Name != "听歌 & 收藏" || pl.Creator != "晚茶" || pl.PageSize != 20 || pl.Count != 21 || pl.Skipped != 4 || len(tracks) != 2 {
 		t.Fatalf("page 1: %+v %+v %v", pl, tracks, err)
+	}
+	if tracks[0].AlbumID != "ml12345" || len(tracks[0].Artists) != 1 || tracks[0].Artists[0].ID != "345" {
+		t.Fatal("收藏夹或 UP 主 ID 丢失")
 	}
 	if tracks[0].PartCount != 0 || tracks[1].PartCount != 5 {
 		t.Fatalf("wrong part count: %+v", tracks)

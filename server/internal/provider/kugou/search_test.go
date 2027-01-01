@@ -19,7 +19,7 @@ func TestSearchUsesV2WithImageTemplate(t *testing.T) {
 			t.Fatalf("keyword = %q", got)
 		}
 		fmt.Fprint(w, `{"status":1,"error_code":0,"data":{"total":42,"lists":[
-          {"SongName":"t1","SingerName":"a1","AlbumName":"al1","AlbumID":603513,
+          {"SongName":"t1","SingerName":"a1","Singers":[{"name":"a1","id":555}],"AlbumName":"al1","AlbumID":603513,
            "FileHash":"ABCDEF0123456789ABCDEF0123456789",
            "HQFileHash":"11112222333344445555666677778888",
            "Duration":214,
@@ -38,6 +38,9 @@ func TestSearchUsesV2WithImageTemplate(t *testing.T) {
 		t.Fatalf("total=%d len=%d", total, len(tracks))
 	}
 	tr := tracks[0]
+	if tr.AlbumID != "603513" || len(tr.Artists) != 1 || tr.Artists[0].ID != "555" {
+		t.Fatal("酷狗歌手或专辑 ID 丢失")
+	}
 	if tr.ID != "abcdef0123456789abcdef0123456789" {
 		t.Fatalf("hash 没有转小写: %q", tr.ID)
 	}

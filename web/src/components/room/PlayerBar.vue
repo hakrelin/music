@@ -6,6 +6,7 @@ import { usePlayerStore } from '@/stores/player';
 import { useUiStore } from '@/stores/ui';
 import { formatTime } from '@/utils/lyric';
 import { icpForHost } from '@/utils/site';
+import TrackLinks from './TrackLinks.vue';
 const room = useRoomStore();
 const player = usePlayerStore();
 const ui = useUiStore();
@@ -40,8 +41,8 @@ const progress = computed(() =>
         /><Icon v-else name="music" :size="20" />
       </div>
       <div class="bar-track-info">
-        <b>{{ room.current?.name || '还没有歌曲' }}</b
-        ><span>{{ room.current?.artist || '点一首喜欢的歌吧' }}</span>
+        <b><TrackLinks :track="room.current" field="name" fallback="还没有歌曲" /></b>
+        <span><TrackLinks :track="room.current" field="artist" fallback="点一首喜欢的歌吧" /></span>
       </div>
       <button
         v-if="room.mode.goodMode"

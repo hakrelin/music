@@ -1,24 +1,32 @@
 package model
 
+// ArtistRef 保留平台原始署名边界，避免按 / 拆开歌手名本身。
+type ArtistRef struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
 // Track 是队列项，也是搜索结果项。URL 只在服务端解析后填充。
 type Track struct {
-	QueueID     string `json:"queueId,omitempty"`
-	RemoveVotes int    `json:"removeVotes,omitempty"`
-	RemoveNeed  int    `json:"removeNeed,omitempty"`
-	ID          string `json:"id"`
-	Source      string `json:"source"`
-	Name        string `json:"name"`
-	Artist      string `json:"artist"`
-	Album       string `json:"album"`
-	Cover       string `json:"cover"`
-	Duration    int    `json:"duration"`            // 秒
-	PartCount   int    `json:"partCount,omitempty"` // B 站收藏夹多 P 视频
-	PartNumber  int    `json:"partNumber,omitempty"`
-	PartTitle   string `json:"partTitle,omitempty"`
-	Fee         int    `json:"fee"` // 0 免费 / 1 VIP / 4 付费 / 8 低音质可播
-	URL         string `json:"url"`
-	Nick        string `json:"nick,omitempty"`  // 点歌人
-	Likes       int    `json:"likes,omitempty"` // 点赞数
+	QueueID     string      `json:"queueId,omitempty"`
+	RemoveVotes int         `json:"removeVotes,omitempty"`
+	RemoveNeed  int         `json:"removeNeed,omitempty"`
+	ID          string      `json:"id"`
+	Source      string      `json:"source"`
+	Name        string      `json:"name"`
+	Artist      string      `json:"artist"`
+	Artists     []ArtistRef `json:"artists,omitempty"`
+	AlbumID     string      `json:"albumId,omitempty"`
+	Album       string      `json:"album"`
+	Cover       string      `json:"cover"`
+	Duration    int         `json:"duration"`            // 秒
+	PartCount   int         `json:"partCount,omitempty"` // B 站收藏夹多 P 视频
+	PartNumber  int         `json:"partNumber,omitempty"`
+	PartTitle   string      `json:"partTitle,omitempty"`
+	Fee         int         `json:"fee"` // 0 免费 / 1 VIP / 4 付费 / 8 低音质可播
+	URL         string      `json:"url"`
+	Nick        string      `json:"nick,omitempty"`  // 点歌人
+	Likes       int         `json:"likes,omitempty"` // 点赞数
 	// 昵称只记录点歌时的署名。删除权限绑定到点歌的连接，改名不转移权限。
 	PickerSession string `json:"-"`
 	// Lyric 只在「当前播放」的曲目上填充（快照/current 消息），队列里的其它曲目为空。

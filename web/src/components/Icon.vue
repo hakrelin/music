@@ -11,6 +11,7 @@ const props = withDefaults(
 
 /** 统一线性图标。 */
 const paths: Record<string, string> = {
+  mic: '<rect x="8" y="2" width="8" height="13" rx="4"/><path d="M5 10v1a7 7 0 0 0 14 0v-1M12 18v4m-3 0h6" stroke-linecap="round"/>',
   expand: '<path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5" stroke-linecap="round" stroke-linejoin="round"/>',
   collapse: '<path d="M9 4v5H4m16 0h-5V4M4 15h5v5m6 0v-5h5" stroke-linecap="round" stroke-linejoin="round"/>',
   feedback: '<path d="M12 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6M9 15l.7-3.4L18 3.3a1.9 1.9 0 0 1 2.7 2.7l-8.3 8.3L9 15ZM16.4 5l2.6 2.6" stroke-linecap="round" stroke-linejoin="round"/>',
